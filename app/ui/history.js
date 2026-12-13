@@ -1,23 +1,23 @@
-import { savedOfflineScore, offlinePeerComparison } from '../telemetry/offline-score.js?v=aim-pipeline-164';
-import { offlineScoreReport, offlineSessionScoresHtml, offlineIssueLabel } from './offline-score.js?v=aim-pipeline-164';
-import { sessionOrder } from '../core/session-order.js?v=aim-pipeline-164';
-import { sessionTimelineHtml } from './session-timeline.js?v=aim-pipeline-164';
+import { savedOfflineScore, offlinePeerComparison } from '../telemetry/offline-score.js?v=aim-pipeline-170';
+import { offlineScoreReport, offlineSessionScoresHtml, offlineIssueLabel } from './offline-score.js?v=aim-pipeline-170';
+import { sessionOrder } from '../core/session-order.js?v=aim-pipeline-170';
+import { sessionTimelineHtml } from './session-timeline.js?v=aim-pipeline-170';
 // Shot history, review, recent shots, and deletion UI module.
 
-import { getAll, get, put, remove, deleteShotRecords, groupShotsByTime, SESSION_GAP_MS } from "../core/db.js?v=aim-pipeline-164";
-import { coachForScore } from "../telemetry/telemetry.js?v=aim-pipeline-164";
-import { resolveReviewMicSeries, traceForReview } from "../protocol/trace.js?v=aim-pipeline-164";
-import { drawEmptyTargetPreview, drawTraceTargetPreview, watchTracePreviewResize } from "./trace-preview.js?v=aim-pipeline-164";
-import { buildSessionFloatPlot, buildSessionReview } from "./session-review.js?v=aim-pipeline-164";
-import { targetViewSummary } from "./target-face.js?v=aim-pipeline-164";
+import { getAll, get, put, remove, deleteShotRecords, groupShotsByTime, SESSION_GAP_MS } from "../core/db.js?v=aim-pipeline-170";
+import { coachForScore } from "../telemetry/telemetry.js?v=aim-pipeline-170";
+import { resolveReviewMicSeries, traceForReview } from "../protocol/trace.js?v=aim-pipeline-170";
+import { drawEmptyTargetPreview, drawTraceTargetPreview, watchTracePreviewResize } from "./trace-preview.js?v=aim-pipeline-170";
+import { buildSessionFloatPlot, buildSessionReview } from "./session-review.js?v=aim-pipeline-170";
+import { targetViewSummary } from "./target-face.js?v=aim-pipeline-170";
 
-import { withOfflineAnalysis, offlineShotSummary, offlineParameters } from '../telemetry/offline-aim.js?v=aim-pipeline-164';
-import { suggestOfflineSeries } from '../telemetry/offline-series.js?v=aim-pipeline-164';
-import { offlineMetricsText } from './offline-summary.js?v=aim-pipeline-164';
+import { withOfflineAnalysis, offlineShotSummary, offlineParameters } from '../telemetry/offline-aim.js?v=aim-pipeline-170';
+import { suggestOfflineSeries } from '../telemetry/offline-series.js?v=aim-pipeline-170';
+import { offlineMetricsText } from './offline-summary.js?v=aim-pipeline-170';
 
-import { createOfflineComparisonPanel } from './offline-comparison.js?v=aim-pipeline-164';
+import { createOfflineComparisonPanel } from './offline-comparison.js?v=aim-pipeline-170';
 
-import { shotForDisplay, shotFloatScore, shotTimeLabel } from "../core/shot-record.js?v=aim-pipeline-164";
+import { shotForDisplay, shotFloatScore, shotTimeLabel } from "../core/shot-record.js?v=aim-pipeline-170";
 
 const displayScore = (shot) => shotFloatScore(shot) == null ? "Not calculated" : Math.round(shotFloatScore(shot));
 
@@ -792,14 +792,14 @@ export function initHistory({ bus, store, state, el, syncAdapter, selectViewTab,
           traceStatus === "downloading"
             ? "This offline trace is still downloading from the sensor. Keep the BLE connection open until the Uploading count reaches zero."
             : traceStatus === "unavailable"
-              ? "This offline trace is no longer present on the sensor. It was recorded before the current 80-trace session buffer, or it did not finish saving before power-off."
+              ? "This offline trace is no longer present on the sensor. It was recorded before the current device trace buffer, or it did not finish saving before power-off."
               : null;
         alert(
           "No saved trace for this shot yet.\n\n" +
             (offlineMessage ||
               "Live shots capture their trace shortly after the follow-through " +
               "window — try again in a moment. If a trace never appears, check that " +
-              "“Trace Buffer Rate” in Settings isn’t set to Off."),
+              "“Enable trace capture” in Settings is checked."),
         );
         return;
       }

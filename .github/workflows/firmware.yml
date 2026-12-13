@@ -1,21 +1,27 @@
 name: Firmware
 
-# The NCS workspace fetch is heavy (~10 GB, 15+ minutes), so this workflow only
-# runs when the firmware or this file changes, or on manual dispatch.
 on:
   push:
-    branches: [main]
-    paths:
-      - "firmware/**"
-      - ".github/workflows/firmware.yml"
+    branches: ['**']
   pull_request:
     paths:
       - "firmware/**"
       - ".github/workflows/firmware.yml"
   workflow_dispatch:
 
+concurrency:
+  group: firmware-${{ github.ref }}
+  # Let a run finish its release after pushing the image. Stale builds skip publication.
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
 jobs:
   build:
+    outputs:
+      commit: ${{ steps.publish.outputs.commit }}
+      digest: ${{ steps.publish.outputs.digest }}
     name: Zephyr build (xiao_nrf54l15, NCS v3.3.0)
     runs-on: ubuntu-latest
     container:
@@ -28,6 +34,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           path: archeryaimtrace
+          persist-credentials: ${{ github.event_name != 'pull_request' && github.ref_type == 'branch' }}
 
       - name: Initialize NCS v3.3.0 workspace
         run: |
@@ -43,11 +50,92 @@ jobs:
         run: |
           west build -p always -b xiao_nrf54l15/nrf54l15/cpuapp \
             -d "$GITHUB_WORKSPACE/archeryaimtrace/firmware/build-ci" \
-            "$GITHUB_WORKSPACE/archeryaimtrace/firmware"
+            "$GITHUB_WORKSPACE/archeryaimtrace/firmware" \
+              -- -DOPENFLOAT_MOUNT=left-side-usb-string
 
-      - name: Upload merged.hex
-        uses: actions/upload-artifact@v7
-        with:
-          name: archeryaimtrace-merged-hex
-          path: archeryaimtrace/firmware/build-ci/merged.hex
-          if-no-files-found: error
+      - name: Verify the build produced an image
+        run: test -s archeryaimtrace/firmware/build-ci/merged.hex
+
+      - name: Publish current_firmware.hex to the source branch
+        id: publish
+        if: github.event_name != 'pull_request' && github.ref_type == 'branch'
+        working-directory: archeryaimtrace
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$PWD"
+          ref="refs/heads/$GITHUB_REF_NAME"
+          tip=$(git ls-remote --refs origin "$ref" | cut -f1)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo "Branch moved or was deleted. Skipping publication."
+            exit 0
+          fi
+
+          image=firmware/current_firmware.hex
+          cp firmware/build-ci/merged.hex "$image"
+          git add --force -- "$image"
+          if ! git diff --cached --quiet -- "$image"; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit --only -m "chore: publish firmware for ${GITHUB_SHA:0:12}" -- "$image"
+            git push origin "HEAD:$ref"
+          fi
+
+          # Also check unchanged images to recover interrupted releases and promote previews.
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "digest=$(sha256sum "$image" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref_type == 'branch' && needs.build.outputs.commit != ''
+    runs-on: ubuntu-latest
+    concurrency:
+      group: firmware-release-${{ needs.build.outputs.digest }}
+      cancel-in-progress: false
+    steps:
+      - name: Release one asset per unique HEX
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=current_firmware.hex
+          tag="firmware-${DIGEST:0:16}"
+          preview=true
+          latest=false
+          if [[ "$GITHUB_REF_NAME" == "$DEFAULT_BRANCH" ]]; then
+            preview=false
+            latest=true
+          fi
+
+          if ! state=$(gh release view "$tag" --json isDraft,isPrerelease \
+            --jq 'if .isDraft then "draft" elif .isPrerelease then "preview" else "stable" end' 2>&1); then
+            if [[ "$state" != "release not found" ]]; then
+              echo "$state" >&2
+              exit 1
+            fi
+            gh release create "$tag" --draft --target "$COMMIT" \
+              --title "Firmware $(date -u +%F) · ${DIGEST:0:8}" \
+              --notes "SHA-256 ($image) = $DIGEST"
+            state=draft
+          fi
+
+          if [[ "$state" == draft ]]; then
+            gh api "repos/$GH_REPO/contents/firmware/$image?ref=$COMMIT" \
+              -H 'Accept: application/vnd.github.raw+json' > "$image"
+            echo "$DIGEST  $image" | sha256sum -c -
+            gh release upload "$tag" "$image" --clobber
+          elif [[ "$state" == preview && "$preview" == false ]]; then
+            # Only promote a preview whose public asset matches the default branch.
+            gh release download "$tag" --pattern "$image" --output "$image"
+            echo "$DIGEST  $image" | sha256sum -c -
+          else
+            echo "Already released as $tag."
+            exit 0
+          fi
+
+          gh release edit "$tag" --draft=false --prerelease="$preview" --latest="$latest"

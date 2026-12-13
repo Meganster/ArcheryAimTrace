@@ -146,18 +146,19 @@ export function wrapAngleDeg(value) {
 
 // Display contract shared by Dashboard and the mount calibrator. Inputs are
 // the calibrated numeric angles, not a second relative sensor quaternion.
-// The imported model uses X for cant, Z for pitch and Y for heading.
+// In the GLB, forward is -X, left is +Z and up is +Y. Apply heading
+// first, then pitch and local roll, so the tilt axes follow the model.
 export function modelDisplayRotation(roll, pitch, yaw, {
   modelInvertRoll = false, modelInvertPitch = false,
   modelSwapRollPitch = false, modelIgnoreYaw = false,
 } = {}, baseYaw = 0) {
-  const cant = (modelInvertRoll ? -1 : 1) * radians(roll);
-  const tilt = (modelInvertPitch ? 1 : -1) * radians(pitch);
+  const cant = (modelInvertRoll ? 1 : -1) * radians(roll);
+  const tilt = (modelInvertPitch ? -1 : 1) * radians(pitch);
   return {
     x: modelSwapRollPitch ? tilt : cant,
     y: radians(baseYaw + (modelIgnoreYaw ? 0 : yaw)),
     z: modelSwapRollPitch ? cant : tilt,
-    order: "XYZ",
+    order: "YZX",
   };
 }
 
@@ -985,20 +986,14 @@ export async function mountOrientationSettings({ store, el }) {
   let visualRoll = 0;
   let visualPitch = 0;
   let visualYaw = 0;
-  let modelRollSign = 1;
-  let modelPitchSign = -1;
-  let modelSwapRollPitch = false;
-  let modelIgnoreYaw = false;
+  let displayOptions = {};
 
   function updateOrientation(state) {
     const pose = calibratedModelPose(state, state);
     targetRoll = pose.roll;
     targetPitch = pose.pitch;
     targetYaw = pose.yaw;
-    modelRollSign = state.modelInvertRoll ? -1 : 1;
-    modelPitchSign = state.modelInvertPitch ? 1 : -1;
-    modelSwapRollPitch = !!state.modelSwapRollPitch;
-    modelIgnoreYaw = !!state.modelIgnoreYaw;
+    displayOptions = state;
     if (el.mountLiveCantValue) el.mountLiveCantValue.textContent = targetRoll.toFixed(1);
     if (el.mountLivePitchValue) el.mountLivePitchValue.textContent = targetPitch.toFixed(1);
 
@@ -1060,14 +1055,10 @@ export async function mountOrientationSettings({ store, el }) {
 
     visualRoll += (targetRoll - visualRoll) * 0.16;
     visualPitch += (targetPitch - visualPitch) * 0.16;
-    visualYaw = blendAngleDeg(visualYaw, modelIgnoreYaw ? 0 : targetYaw, 0.16);
+    visualYaw = blendAngleDeg(visualYaw, displayOptions.modelIgnoreYaw ? 0 : targetYaw, 0.16);
 
-    const rotation = modelDisplayRotation(visualRoll, visualPitch, visualYaw, {
-      modelInvertRoll: modelRollSign === -1,
-      modelInvertPitch: modelPitchSign === 1,
-      modelSwapRollPitch,
-      modelIgnoreYaw,
-    }, MOUNT_PREVIEW_BASE_YAW_DEG);
+    const rotation = modelDisplayRotation(visualRoll, visualPitch, visualYaw,
+      displayOptions, MOUNT_PREVIEW_BASE_YAW_DEG);
     bow.rotation.set(rotation.x, rotation.y, rotation.z, rotation.order);
     if (controls) controls.update();
     applyCameraViewRoll(camera, viewRoll, baseCameraQuaternion, controls);

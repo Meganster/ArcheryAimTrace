@@ -2,6 +2,8 @@
 firmware/build/
 firmware/build-*/
 
+/node_modules/
+
 # Python
 __pycache__/
 *.pyc
@@ -35,7 +37,11 @@ shots/
 .DS_Store
 Thumbs.db
 
-# Local firmware artifacts and work-in-progress recovery snapshots
+# Only the Firmware workflow force-adds its published image.
+*.[hH][eE][xX]
+*.uf2
+*.elf
+*.bin
 /firmware/artifacts/
 /backups/
 
@@ -51,3 +57,7 @@ Thumbs.db
 
 /archeryaimtrace-shot-*.json
 /archeryaimtrace-backup-*.json
+
+/archeryaimtrace-calibration-*.json
+
+/archeryaimtrace-device-calibration-*.json

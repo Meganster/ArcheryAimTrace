@@ -10,7 +10,7 @@
 //   "sample" -> Sample, "shot" -> Shot, "log" -> string,
 //   "status" -> { mode, text }
 
-import { decodeBinaryFrame } from "../protocol/frame.js?v=aim-pipeline-164";
+import { decodeBinaryFrame } from "../protocol/frame.js?v=aim-pipeline-170";
 
 const OPENFLOAT_SERVICE = "8f3f3b10-0f5a-4f4c-9a2d-000000000001";
 const OPENFLOAT_LIVE = "8f3f3b10-0f5a-4f4c-9a2d-000000000002";
@@ -264,8 +264,8 @@ export class BleAdapter extends BaseAdapter {
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          await this.control.writeValue(new TextEncoder().encode(command));
-          this.log(`Sent BLE control: ${command}.`);
+          await this.control.writeValue(command instanceof Uint8Array ? command : new TextEncoder().encode(command));
+          this.log(`Sent BLE control: ${command instanceof Uint8Array ? "device calibration restore" : command}.`);
           return true;
         } catch (error) {
           if (attempt === 2) {
@@ -315,6 +315,11 @@ export class BleAdapter extends BaseAdapter {
         break;
       }
       offset += decoded.byteLength;
+      if (decoded.kind === "device-calibration") {
+        decodedCount += 1;
+        this.bus.emit("device-calibration", decoded.calibration);
+        continue;
+      }
       if (decoded.kind === "gyro-calibration") {
         decodedCount += 1;
         this.bus.emit("gyro-calibration", decoded.gyroCalibration);
@@ -339,6 +344,11 @@ export class BleAdapter extends BaseAdapter {
       if (decoded && decoded.kind === "count") {
         decodedCount += 1;
         this.bus.emit("shotcount", decoded.count);
+        continue;
+      }
+      if (decoded && decoded.kind === "memory") {
+        decodedCount += 1;
+        this.bus.emit("device-memory", decoded.memory);
         continue;
       }
       if (decoded && decoded.kind === "storage") {

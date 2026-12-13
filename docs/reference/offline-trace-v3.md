@@ -115,3 +115,13 @@ schema-2 reads, truncated/corrupt transfers, repeated imports and different boot
 The UI test verifies the detector marker and finite canvas coordinates.
 
 Tests and a successful target build are not a real-device shooting test.
+
+
+## 64-shot firmware update
+
+Internal storage schema 4 uses 320 points at 1666/26 Hz (~64.08 Hz), retaining
+64 traces of 2304 bytes each. The wire header above is still version 3 and reports
+the period as numerator 26000000, denominator 1666, stride 13. The browser accepts
+both old 260-point and new 320-point records. The firmware deliberately clears
+older on-device storage once when migrating to schema 4; it does not modify
+records already imported into browser history.

@@ -25,7 +25,7 @@ function decodeTimedTrace(bytes) {
   const firstTick = v.getInt32(32, true), flags = v.getUint16(42, true);
   const eventIndex = v.getUint16(40, true), bootId = v.getUint32(12, true);
   const uptime = Number(v.getBigUint64(24, true));
-  if (count < 1 || count > 260 || bytes.length !== 52 + count * 7 || !stride || stride > 4096 ||
+  if (count < 1 || count > 320 || bytes.length !== 52 + count * 7 || !stride || stride > 4096 ||
       !numerator || !denominator || denominator > 100000 || flags & ~63 ||
       !Number.isSafeInteger(uptime) || (!bootId && !(flags & 8)) || v.getUint16(44, true) > 3000)
     throw new Error("Invalid timed trace metadata");

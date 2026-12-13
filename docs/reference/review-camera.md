@@ -1,16 +1,33 @@
-# Масштаб траектории в Review
+# Trace zoom in Review
 
-В Review появились три кнопки:
+Use the three camera controls to choose how much of a saved trace you see.
 
-- **Auto** — масштаб по уже воспроизведённой части записи, с плавным отдалением во время проигрывания. При перемотке масштаб сразу соответствует выбранному моменту.
-- **Aim** — масштаб по окну прицеливания от начала опорного окна до детектора; воспроизведение останавливается у детектора. Play из этого режима включает Auto.
-- **Full trace** — вся проецируемая часть записи на одном масштабе.
+- **Auto** fits the trace as it plays. The camera zooms out smoothly as more
+  of the trace appears. When you scrub to a different time, the view adjusts
+  immediately to the portion of the trace visible at that time.
+- **Aim** fits the segment from the start of the reference window to the
+  detector event and pauses there. Press **Play** to switch back to **Auto**.
+- **Full trace** shows all points the camera can project at a single scale.
 
-Колесо мыши или pinch включают ручной масштаб, перетаскивание перемещает изображение. Auto сбрасывает ручное перемещение. Мишень и траектория всегда масштабируются вместе. Старые Physical / Normalized / Auto fit доступны через меню View: выбор отключает экспериментальную камеру для текущего просмотра.
+Use the mouse wheel or pinch to zoom. Drag to pan. Select **Auto** to reset
+the view. The target and trace always zoom together.
 
-Проекция при направлении более 80° от опорного луча или без пересечения плоскости мишени вперёд не рисуется экспериментальной камерой и не влияет на её масштаб. Это ограничение только визуализации: в интерфейсе появляется предупреждение, углы остаются доступны через Angles. Full trace поэтому означает всю проецируемую в этом диапазоне часть, а не любые положения лука. Сырые данные, анализ, оценка и прошивка не меняются.
+To switch off the experimental camera for the current review, open **View**
+and select **Physical**, **Normalized**, or **Auto fit**.
 
-## Проверка
+## Why part of a trace may be missing
 
-- Проверки масштаба по префиксу записи, сингулярной проекции, пропорций, перемещения, перемотки и изменения размеров — `test/review-camera.test.js`.
-- Браузерный сценарий `scripts/check-review-camera.mjs` принимает путь к экспорту через `SHOT_FILE`. Он проверяет неизменность записи, ручной zoom/pan, Auto, проигрывание и мобильную ширину. Используйте локальный экспорт, не добавляя личную запись в репозиторий.
+The camera skips points more than 80° from the reference direction and points
+whose forward rays miss the target plane. These points do not affect the zoom
+level. Review displays a warning, and the recorded angles remain available
+under **Angles**. This display limit leaves the raw data, analysis, score,
+and firmware unchanged.
+
+## Verification
+
+- `test/review-camera.test.js` checks zoom during playback, projection limits,
+  proportions, panning, seeking, and resizing.
+- `scripts/check-review-camera.mjs` reads the path to an exported recording
+  from `SHOT_FILE`. It checks manual zoom and pan, **Auto**, playback, and the
+  mobile layout. It also verifies that the recording stays unchanged. Use a
+  local export and keep personal recordings out of the repository.

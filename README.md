@@ -35,7 +35,9 @@ it can be used offline as an installed web app.
   automatically to this browser’s local database. A disconnect or page reload
   retains saved holds; an interrupted, incomplete hold is excluded.
 - **Settings → Calibration:** configure sensor/model alignment, zero the
-  orientation, calibrate gyroscope bias, and capture the target center.
+  orientation, calibrate gyroscope bias, and capture the target center. Export and
+  restore browser calibration separately from the sensor’s stored zero and gyro
+  bias; device backup requires the updated firmware.
 - **Settings → Bow Setup:** customize the 3D bow. General also contains bow
   profiles, backup/restore, telemetry settings, and diagnostics.
 - **Settings → Guide:** read setup and protocol documentation inside the app.
@@ -53,9 +55,9 @@ Choose the mounting profile that matches the physical sensor installation.
 
 The current configuration reads the IMU at 1666 Hz, averages pairs of samples
 for approximately 833 Hz orientation updates, and records offline traces at
-approximately 52 Hz. The sensor retains up to **80 full traces**; shot metadata
-has a separate 100-record capacity. Older entries are overwritten when their
-respective storage limits are reached. Import sessions regularly.
+approximately 64.08 Hz. The sensor retains the latest **64 full traces** and
+64 event records. Older entries are overwritten when storage limits are reached. Import sessions regularly. Upgrading from the older storage format clears
+on-device records once; already imported browser history remains readable.
 
 New firmware builds advertise as **ArcheryAimTrace**. Already flashed sensors
 remain connectable through the unchanged service UUID and legacy name filter;

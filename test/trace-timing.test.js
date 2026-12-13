@@ -34,11 +34,11 @@ test("production ring freeze produces verifiable timing across follow windows, g
 #define BUILD_ASSERT(a,b) _Static_assert(a,b)
 #define BIT(n) (1u<<(n))
 #define printk(...) ((void)0)
-#define TRACE_CAPACITY 260
-#define TRACE_SCHEMA_VERSION 3
+#define TRACE_CAPACITY 320
+#define TRACE_SCHEMA_VERSION 4
 #define TRACE_MAGIC 0x4f465432u
 #define TRACE_PERSIST_STAGING_SLOTS 2
-#define OFFLINE_TRACE_SLOT_COUNT 80
+#define OFFLINE_TRACE_SLOT_COUNT 64
 #define OPENFLOAT_MOUNT 2
 ${structures}
 static struct trace_point ram_trace_buffer[TRACE_CAPACITY];
@@ -108,25 +108,23 @@ int main(int argc, char **argv) {
     if (mode == 5 && i == event+40) { schedule_trace_freeze(70002,false); break; }
   }
   struct stored_trace *out = &trace_persist_buffers[0];
-  assert(out->version == 3 && out->count > 0 && out->count <= 260);
-  assert(sizeof(struct stored_trace) * 80 == 150720);
+  assert(out->version == 4 && out->count > 0 && out->count <= 320);
+  assert(sizeof(struct stored_trace) * 64 == 147456);
   if (mode == 12) {
     struct trace_load_context ctx = {.shot_id=70001};
     struct stored_trace old = *out;
     old.version = 2;
-    assert(trace_load_direct("",sizeof(old)-OF_TRACE_HEADER_SIZE,read_stored,&old,&ctx) == 1);
-    assert(ctx.loaded && trace_upload_buffer.version == 2);
-    for (unsigned i=0; i<OF_TRACE_HEADER_SIZE; i++) assert(trace_upload_buffer.timing[i] == 0);
+    assert(trace_load_direct("",sizeof(old)-OF_TRACE_HEADER_SIZE,read_stored,&old,&ctx) == 0);
+    assert(!ctx.loaded);
     ctx.loaded = false;
     assert(trace_load_direct("",sizeof(*out),read_stored,out,&ctx) == 1);
-    assert(ctx.loaded && trace_upload_buffer.version == 3);
+    assert(ctx.loaded && trace_upload_buffer.version == 4);
     ctx.loaded = false;
     assert(trace_load_direct("",sizeof(*out)-OF_TRACE_HEADER_SIZE,read_stored,out,&ctx) == 0);
     assert(!ctx.loaded);
   }
-  if (mode == 10 || mode == 11) {
+  if (mode == 10) {
     trace_upload_buffer = *out;
-    if (mode == 11) trace_upload_buffer.version = 2;
     trace_upload_in_progress = true;
     while (trace_upload_in_progress) trace_upload_work_handler(NULL);
     return 0;
@@ -145,8 +143,8 @@ int main(int argc, char **argv) {
     return new Uint8Array(result.stdout);
   };
   const bytes = run();
-  run(12); // Actual storage loader accepts v2 in place, v3 and rejects a truncated v3.
-  for (const mode of [10, 11]) {
+  run(12); // Storage v4 accepts the new record and rejects older/truncated records.
+  for (const mode of [10]) {
     const stream = run(mode);
     const packets = [];
     for (let i=0; i<stream.length; i+=29) packets.push(parseBinaryTraceFrame(stream, i));
@@ -156,23 +154,23 @@ int main(int argc, char **argv) {
     assert.equal(format, mode === 10 ? 0x83 : 7);
     assert.equal(packets.length, packets[0].totalChunks);
     if (mode === 10) assert.deepEqual(data, bytes);
-    assert.equal(decodeFirmwareTraceBytes(data, format).trace.length, 260);
+    assert.equal(decodeFirmwareTraceBytes(data, format).trace.length, 320);
   }
   const normal = decodeFirmwareTraceBytes(bytes, 0x83);
   assert.equal(normal.timing.shotId, 70001);
   assert.equal(normal.timing.bootId, 7);
   assert.equal(normal.timing.completeness, "complete");
-  assert.equal(normal.timing.releaseIndex, 181);
-  assert.equal(normal.trace[181].detectorEvent, true);
-  assert.ok(normal.trace[180].tUs < 0 && normal.trace[181].tUs >= 0);
+  assert.equal(normal.timing.releaseIndex, 223);
+  assert.equal(normal.trace[223].detectorEvent, true);
+  assert.ok(normal.trace[222].tUs < 0 && normal.trace[223].tUs >= 0);
   assert.ok(normal.trace.at(-1).tUs >= 1500000);
   assert.ok(normal.trace.at(-1).tUs < 1500000 + normal.timing.samplePeriodUs);
-  assert.equal(normal.timing.samplePeriodUs, 32000000 / 1666);
+  assert.equal(normal.timing.samplePeriodUs, 26000000 / 1666);
   assert.equal(normal.trace[0].roll, 90);
   const record = buildFirmwareTraceRecord({ localShotId: "example", rawBytes: bytes, bytesPerPoint: 0x83, deviceShotId: 70001 });
-  assert.equal(record.sample_rate_hz, 52.0625);
+  assert.equal(record.sample_rate_hz, 1666 / 26);
   assert.equal(record.mic_series[0].tUs, record.payload[0].tUs);
-  assert.equal(traceForReview(record).payload[181].releaseTimingAvailable, true);
+  assert.equal(traceForReview(record).payload[223].releaseTimingAvailable, true);
   assert.deepEqual(record.analysis.reasons, ["aim_reference_missing"]);
   assert.throws(() => buildFirmwareTraceRecord({ localShotId: "wrong", rawBytes: bytes, bytesPerPoint: 0x83, deviceShotId: 1 }), /different device shot/);
   for (const [mode, follow] of [[1, 0], [2, 3000], [9, 1500]]) {

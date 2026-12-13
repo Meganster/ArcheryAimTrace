@@ -38,7 +38,7 @@
         },
         {
           "type": "file",
-          "name": "\u041c\u0430\u0441\u0448\u0442\u0430\u0431 \u0442\u0440\u0430\u0435\u043a\u0442\u043e\u0440\u0438\u0438 \u0432 Review",
+          "name": "Trace zoom in Review",
           "id": "reference/review-camera",
           "path": "docs/reference/review-camera.md"
         }

@@ -65,7 +65,7 @@ ${reader}
 int main(void) {
   struct imu_sample out[32]; uint32_t count;
   assert(IMU_ODR_HZ==1666 && LSM6DSL_IMU_ODR_REG==8);
-  assert(SAMPLES_PER_OUTPUT==2 && OUTPUT_DT_US==1200 && OF_OFFLINE_TRACE_STRIDE==16);
+  assert(SAMPLES_PER_OUTPUT==2 && OUTPUT_DT_US==1200 && OF_OFFLINE_TRACE_STRIDE==13);
   assert(IMU_ODR_HZ*12*9 < 400000*0.6); // payload occupancy leaves status/CPU headroom
   begin(); status(0,96,0,0); data(192,0); status(0,12,0,0);
   assert(read_imu_fifo(out,32,&count)==0 && count==16 && conversions==16);

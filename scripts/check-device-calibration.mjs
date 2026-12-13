@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const browser = await chromium.launch({ headless: true, ...(process.env.BROWSER_EXECUTABLE ? { executablePath:process.env.BROWSER_EXECUTABLE } : {}) });
+try {
+  const page=await browser.newPage({viewport:{width:1280,height:1000}}), errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  const base=process.env.BASE_URL || 'http://127.0.0.1:4180';
+  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'');
+  await page.route(`${base}/`,route=>route.fulfill({contentType:'text/html',body:html}));
+  await page.goto(base);
+  await page.evaluate(async()=>{
+    document.getElementById('tabSettings').classList.remove('hidden-view');
+    document.getElementById('tabCalibration').classList.remove('hidden-view');
+    const {createStore,EventBus}=await import('/app/core/store.js');
+    const {mountDeviceCalibration}=await import('/app/ui/device-calibration.js?v=aim-pipeline-170');
+    const {BleAdapter}=await import('/app/device/adapters.js?v=aim-pipeline-170');
+    const store=createStore({connected:true,statusMode:'live',aimReference:{id:'old-center'},aimAxesVerified:true,cantOffset:12.3}),bus=new EventBus();
+    const adapter=new BleAdapter(bus),commands=[];
+    const el=Object.fromEntries([...document.querySelectorAll('[id]')].map(e=>[e.id,e]));
+    const mock={record:{profile:2,flags:3,values:[143900,-4500,-1234,567,-8]},fail:false,drop:false};
+    adapter.control={writeValue:async bytes=>{
+      commands.push(Array.from(bytes));
+      const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),restore=bytes[0]===67;
+      const token=restore?v.getUint16(6,true):Number(new TextDecoder().decode(bytes).split(':')[1]);
+      const status=restore?(mock.fail?2:1):0;
+      if(restore&&!mock.fail)mock.record={profile:bytes[3],flags:bytes[4],values:Array.from({length:5},(_,i)=>v.getInt32(8+4*i,true))};
+      if(mock.drop){setTimeout(()=>{store.set({connected:false});bus.emit('status',{mode:'disconnected'});},20);return;}
+      setTimeout(()=>{
+        const report=new Uint8Array(29),dv=new DataView(report.buffer);
+        report.set([79,70,1,10]);dv.setUint16(4,token,true);report[6]=status;report[7]=mock.record.profile;report[8]=mock.record.flags;
+        mock.record.values.forEach((n,i)=>dv.setInt32(9+4*i,n,true));adapter._onValue({target:{value:dv}});
+      },40);
+    }};
+    mountDeviceCalibration({store,bus,el,sendControl:c=>adapter.sendControl(c)});
+    window.fixture={store,bus,mock,commands};
+  });
+  const downloading=page.waitForEvent('download');await page.locator('#exportDeviceCalibrationBtn').click();
+  const download=await downloading,backup=JSON.parse(readFileSync(await download.path(),'utf8'));
+  assert.equal(backup.format,'archeryaimtrace-device-calibration');assert.deepEqual(backup.calibration.values,[143900,-4500,-1234,567,-8]);
+  assert.match(await page.locator('#deviceCalibrationStatus').textContent(),/143.900°/);
+  backup.calibration.values=[145000,-6000,-1000,200,50];
+  const payload={name:'device-calibration.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(backup))};
+  const input=page.locator('#importDeviceCalibrationInput');
+  page.once('dialog',d=>d.dismiss());await input.setInputFiles(payload);
+  await page.waitForFunction(()=>document.getElementById('deviceCalibrationStatus').textContent.startsWith('Restore cancelled'));
+  assert.equal(await page.evaluate(()=>fixture.commands.filter(c=>c[0]===67).length),0);
+  page.once('dialog',d=>d.accept());await input.setInputFiles(payload);
+  await page.waitForFunction(()=>document.getElementById('deviceCalibrationStatus').textContent.startsWith('Device confirmed'));
+  assert.deepEqual(await page.evaluate(()=>fixture.mock.record.values),backup.calibration.values);
+  assert.equal(await page.evaluate(()=>fixture.store.get().cantOffset),12.3);
+  assert.equal(await page.evaluate(()=>fixture.store.get().aimReference),null);
+  assert.equal(await page.evaluate(()=>fixture.store.get().aimAxesVerified),false);
+  await page.locator('#deviceCalibrationStatus').locator('..').screenshot({path:join(tmpdir(),'aimtrace-calibration-backup-desktop.png')});
+  await page.evaluate(()=>{fixture.mock.fail=true;});
+  page.once('dialog',d=>d.accept());await input.setInputFiles(payload);
+  await page.waitForFunction(()=>document.getElementById('deviceCalibrationStatus').textContent.includes('could not save'));
+  await page.evaluate(()=>{fixture.mock.fail=false;fixture.mock.record.profile=1;});
+  const writes=await page.evaluate(()=>fixture.commands.filter(c=>c[0]===67).length);
+  await input.setInputFiles(payload);
+  await page.waitForFunction(()=>document.getElementById('deviceCalibrationStatus').textContent.includes('profile does not match'));
+  assert.equal(await page.evaluate(()=>fixture.commands.filter(c=>c[0]===67).length),writes);
+  await page.evaluate(()=>{fixture.mock.drop=true;});await page.locator('#exportDeviceCalibrationBtn').click();
+  await page.waitForFunction(()=>document.getElementById('deviceCalibrationStatus').textContent.includes('Connection changed'));
+  assert.equal(await page.locator('#importDeviceCalibrationBtn').isDisabled(),true);
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('#deviceCalibrationStatus').scrollIntoViewIfNeeded();
+  const box=await page.locator('#deviceCalibrationStatus').locator('..').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=391);
+  await page.locator('#deviceCalibrationStatus').locator('..').screenshot({path:join(tmpdir(),'aimtrace-calibration-backup-mobile.png')});
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({deviceExport:true,verifiedRestore:true,cancel:true,writeFailure:true,profileMismatch:true,disconnect:true,mobile:true,errors}));
+} finally {await browser.close();}

@@ -8,7 +8,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   const base = process.env.BASE_URL || 'http://127.0.0.1:4180';
   await page.goto(base, { waitUntil: 'networkidle' });
-  await page.waitForFunction(() => document.body.dataset.appBuild === 'aim-pipeline-164');
+  await page.waitForFunction(() => document.body.dataset.appBuild === 'aim-pipeline-170');
   assert.equal(await page.locator('.tab-navigation button').count(), 4);
   for (const id of ['navBowShopBtn', 'navGuideBtn', 'demoBtn', 'zeroBtn', 'zeroYawBtn', 'captureAimBtn', 'gyroCalibrateBtn', 'levelRangeSlider']) {
     assert.equal(await page.locator(`#tabSettings #${id}`).count(), 1, `${id} is in Settings`);
@@ -17,8 +17,18 @@ try {
   assert.equal(await page.locator('#tabDashboard #orientationCanvas').count(), 1);
   await page.locator('#navSettingsBtn').click();
   assert.equal(await page.locator('#demoBtn').isVisible(), true);
+  assert.equal(await page.locator('#bufferRateSlider').count(), 0);
+  assert.match(await page.locator('#browserTraceRateValue').textContent(), /Up to 208 Hz/);
+  assert.match(await page.locator('#deviceTraceRateValue').textContent(), /Not reported/);
+  assert.match(await page.locator('#streamRateValue').textContent(), /833.0 Hz/);
+  assert.equal(await page.locator('#liveReportedRateValue').textContent(), 'Not connected');
+  await page.locator('#traceCaptureToggle').uncheck();
+  assert.match(await page.locator('#browserTraceRateValue').textContent(), /Off/);
+  await page.locator('#traceCaptureToggle').check();
+  assert.match(await page.locator('#browserTraceRateValue').textContent(), /208 Hz/);
   await page.locator('#demoBtn').click();
   await page.waitForFunction(() => document.getElementById('demoBtnText').textContent === 'Stop demo');
+  assert.match(await page.locator('#liveReportedRateValue').textContent(), /Demo/);
   await page.locator('#navCalibrationBtn').click();
   assert.equal(await page.locator('#zeroBtn').isVisible(), true);
   assert.equal(await page.locator('#demoBtn').isVisible(), false);

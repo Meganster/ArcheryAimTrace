@@ -22,3 +22,16 @@ import './offline-score.test.js';
 import './review-camera.test.js';
 import './model-attitude.test.js';
 import './training-program.test.js';
+
+import "./rates.test.js";
+
+import "./device-memory.test.js";
+
+import "./device-memory-firmware.test.js";
+
+import "./calibration-backup.test.js";
+
+import "./device-calibration.test.js";
+import "./device-calibration-firmware.test.js";
+
+import "./timed-aim-capture.test.js";

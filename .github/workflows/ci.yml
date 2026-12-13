@@ -17,6 +17,22 @@ jobs:
       - name: Run unit tests
         run: node --test test/
 
+  model-orientation:
+    name: 3D orientation in Chromium
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: npm run test:orientation
+
   python-tools:
     name: Python tool checks
     runs-on: ubuntu-latest

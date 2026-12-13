@@ -1,5 +1,5 @@
-const CACHE_NAME = "archeryaimtrace-v164";
-const TRACKING_BUILD = "aim-pipeline-164";
+const CACHE_NAME = "archeryaimtrace-v170";
+const TRACKING_BUILD = "aim-pipeline-170";
 const ASSETS = [
   "./",
   "./index.html",
@@ -24,6 +24,15 @@ const ASSETS = [
   "./app/protocol/frame.js",
   "./app/protocol/trace.js",
   "./app/telemetry/telemetry.js",
+  "./app/telemetry/rates.js",
+  "./app/ui/rate-status.js",
+  "./app/ui/device-memory.js",
+  "./app/ui/calibration-backup.js",
+  "./app/ui/device-calibration.js",
+  "./app/ui/timed-aim-capture.js",
+  "./app/telemetry/timed-aim-capture.js",
+  "./app/device/calibration.js",
+  "./app/protocol/calibration.js",
   "./app/telemetry/score.js",
   "./app/telemetry/mount-mapping.js",
   "./app/telemetry/aim-projection.js",

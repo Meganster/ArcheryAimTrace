@@ -57,3 +57,59 @@ bring-up and debugging.
 > Settings sent from the app are cached locally and persisted on the device when
 > the firmware supports the command. If an older device still has a short
 > persisted sleep timeout, send `sleeptime:300` once to migrate it.
+
+
+## Device memory (64-shot firmware)
+
+- `memstat`: request a type-9 memory report (29 bytes, protocol 1).
+- `memclear:<token>`: clear event records and traces, preserving lifetime count,
+  calibration and all browser records. Token is an integer from 1 to 65535.
+  A repeat of the last token returns its result without deleting new records.
+  Other controls are ignored while deletion is busy; `memstat` remains accepted.
+
+Report offsets: schema u8 at 4 (1); result u8 at 5 (0 ready, 1 busy, 2 cleared,
+3 failed); retained trace count u16 at 6; capacity u16 at 8; pending imports u16
+at 10; latest retained trace ID u32 at 12 (0 if empty); operation token u16 at 16;
+persistent recording enabled u8 at 18; capture enabled u8 at 19. Multibyte values
+are little-endian. Remaining bytes are reserved. Success must be confirmed by a
+matching token and empty trace/event counts, not by a successful BLE write alone.
+A failed clear can be partial. Query again before retrying with a new token.
+
+
+## Device calibration backup (web build 168)
+
+`calget:<token>` requests a fresh stored calibration snapshot; token is a nonzero
+uint16. Restore is a 28-byte binary write to the same control characteristic:
+
+| Offset | Type | Value |
+| --- | --- | --- |
+| 0 | 2 bytes | ASCII `CA` |
+| 2 | u8 | Schema 1 |
+| 3 | u8 | Firmware mount: 0 legacy, 1 inverted, 2 left USB-to-string |
+| 4 | u8 | Flags: bit 0 level zero valid; bit 1 gyro bias valid |
+| 5 | u8 | Reserved, must be 0 |
+| 6 | u16 | Request token, nonzero |
+| 8, 12 | i32 | Cant and pitch zero, milli-degrees, ±360000 |
+| 16, 20, 24 | i32 | Mounted gyro XYZ bias, milli-degrees/second, ±5000 |
+
+All multibyte values are little-endian. A group's values must be zero when its
+valid flag is clear. Invalid packets fail validation before any write. A restore
+must match the compiled mounting profile. A repeated last restore token with the
+same values returns its previous result without rewriting; changed values with
+the same token are rejected. Tokens are request correlation, not authentication.
+
+Replies use the live characteristic: protocol 1, type 10, 29 bytes. Token u16 at
+4, status u8 at 6, profile u8 at 7, flags u8 at 8, five i32 values at 9/13/17/21/25.
+Statuses: 0 snapshot, 1 restore committed, 2 storage write failed, 3 profile mismatch,
+4 invalid/conflicting request, 5 busy. Values describe the current committed
+snapshot, including on failure. Read has no flash-write side effect. Restore
+writes all fields to one Settings value before applying them. Ordinary zero/bias
+writes are flushed before reading or restoring. Active gyro measurement, queued
+zero/gyro measurement, post-shot capture and memory deletion can return busy.
+
+The frontend accepts only the matching token and connection, and verifies the
+returned values on restore. A lost response is an unknown outcome: reconnect and
+export again to check. During a request other control writes are ignored, except
+start/stop needed for connection recovery. Interrupted replies release the lock
+when disconnected. Use the same physical sensor and mounting; the backup has no
+serial number, browser calibration, magnetometer calibration or aiming center.

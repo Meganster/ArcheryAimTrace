@@ -1,7 +1,7 @@
-import { sessionOrder } from './session-order.js?v=aim-pipeline-164';
+import { sessionOrder } from './session-order.js?v=aim-pipeline-170';
 // Client-side IndexedDB database wrapper for ArcheryAimTrace.
 // Handles local storage of profiles, sessions, shots, traces, and the sync queue.
-import { shotTimeUnknown, shotStoredAt } from "./shot-record.js?v=aim-pipeline-164";
+import { shotTimeUnknown, shotStoredAt } from "./shot-record.js?v=aim-pipeline-170";
 
 // Keep the existing database name so a branding update retains local practice data.
 const DB_NAME = "openfloat_db";

@@ -213,19 +213,19 @@ selected. If you want the target to reflect a real field setup, use
 
 ## 10. Offline Session Recovery
 
-With **Trace Buffer Rate** enabled and **Persist Traces Offline (RRAM)** on,
-the sensor keeps one offline session of up to **80 complete shot traces**. Each
+With **Enable trace capture** checked and **Persist Traces Offline (RRAM)** on,
+the sensor keeps one offline session of up to **64 complete shot traces**. Each
 trace contains a fixed 3.5-second pre-shot window and a 1.5-second
-follow-through window at 52 Hz.
+follow-through window at approximately 64.08 Hz.
 
 After reconnecting, leave Bluetooth connected until the header's **Importing**
 count reaches zero. The browser imports each shot and its matching trace before
 acknowledging it to the sensor, so an interrupted import resumes on the next
-connection. The 81st offline shot replaces the oldest trace in the session.
+connection. The 65th offline shot replaces the oldest trace in the session.
 
 Wait at least a few seconds after the final arrow before powering the sensor
 off, so the follow-through window can freeze and persist. Firmware using this
-80-trace storage format clears the legacy offline trace slots on first boot.
+64-trace storage format clears the legacy offline trace slots on first boot.
 
 That's it — take a shot and it appears in **Recent Shots** with an ArcheryAimTrace
 Float Score. From here, explore **Steady Aim** for hold drills and **Saved
@@ -244,3 +244,77 @@ open player. Sorting the session keeps the review attached to its shot.
 **Analyze shot** calculates and expands the score, main issue, peer comparison
 and measurements beneath that shot; click it again to collapse the analysis.
 **More**, beside Analyze shot, reveals metadata, export and delete actions.
+
+
+### Reading telemetry rates
+
+Settings shows trace recording rates without a frequency slider. **Enable trace
+capture** still switches recording on or off. The browser capture limit retains
+the previous local setting (208 Hz by default); it is not a device measurement.
+The device trace rate is read from the timing header of the last trace downloaded
+in this connection, so it describes that recording, not a current-settings query.
+Legacy traces without timing metadata cannot confirm the rate.
+
+**Live Stream Limit** controls the transmission divider. Its target labels assume
+the bundled firmware (about 833 output samples/s before division). Below it, the
+app shows the sample interval reported in live packets and approximate samples
+received per second. These may differ because of losses, batching, or browser
+scheduling. Disconnected, stale, and demo data are not shown as live measurements.
+
+
+### Device memory
+
+Dashboard → **Device memory** shows device-reported saved traces (up to 64),
+the latest retained trace ID and pending event imports. **Refresh** requests a
+new report. **Delete all device records…** requires confirmation and waits for
+the device result; it does not delete browser Saved Shots or reset calibration
+and lifetime numbering. These controls require the 64-shot memory firmware.
+Upgrading from older storage clears the old device records on first boot.
+
+
+### Calibration backup
+
+Settings → Calibration → **Export calibration** downloads browser axis mapping,
+3D model alignment, direction reversals, level display settings, target distance
+and displayed zero offsets. This is separate from Export Data in General.
+To restore, disconnect the sensor (and stop Demo), select **Import calibration**,
+choose the JSON and confirm the page reload. Existing shot history is retained.
+The file excludes Pin at center, hardware gyro bias and hardware zero calibration.
+Recheck the horizon/heading after a sensor restart and capture Pin at center again.
+
+
+## Back up sensor calibration
+
+With updated firmware, open **Settings → Calibration → Sensor calibration** and
+connect the sensor. **Export device calibration** downloads the stored level zero,
+gyroscope bias and firmware mount profile. This is separate from **Export browser
+calibration**, which saves the web axes, model alignment and displayed offsets.
+Keep both files outside the repository.
+
+To restore, connect the same sensor with the same physical mounting, choose
+**Restore device calibration**, select its device backup, and confirm. Keep the
+bow still until the device confirms the write. Browser settings do not change;
+restore their separate file while disconnected if needed. Capture **Pin at center**
+again after connecting. A timeout or disconnect is not confirmation: reconnect
+and export to inspect what is stored before retrying.
+
+If existing firmware has no export support, first install the new HEX without
+Erase All / Recover. Its startup retains compatible saved calibration. Export
+becomes available after reconnecting to the new firmware. A full-chip erase
+removes device settings even though the HEX itself excludes the settings area.
+
+
+## Capture the aiming center with a timer
+
+In **Settings → Calibration → Relative pin tracking**, check the sensor axes and
+select **Pin at center — 5 s draw + 3 s hold**. The first sound starts five seconds
+to reach full draw. At the next sound, hold the pin at the target center for three
+seconds. The final sound confirms capture; relax the bow. **Cancel timed capture**
+stops the sequence. Keep the page visible and sound enabled throughout.
+
+The center uses the average aiming direction during the hold, with a gravity-level
+target horizon. Cant/Pitch zero offsets and device calibration stay unchanged.
+Training and manual recordings must finish before timed capture. Interrupted
+sensor data, a detected shot, Review, a hidden page or changed capture settings
+cancel the sequence. Cancellation does not replace an existing center; a disconnect
+still invalidates it as usual. This is a web feature and needs no firmware update.

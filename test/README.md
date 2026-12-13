@@ -1,6 +1,7 @@
 # ArcheryAimTrace JavaScript tests
 
-This repository uses Node's built-in test runner with no npm dependencies.
+The unit suite uses Node’s built-in test runner with no npm dependencies.
+The separate 3D browser check uses pinned development dependencies.
 
 Run the pure-function unit suite from the repository root:
 
@@ -18,17 +19,35 @@ browser's coordinate composition. No Nordic SDK is needed for these tests.
 The aiming tests cover ray projection, cant independence, angular wraparound,
 physical scale, saved-coordinate replay, invalid samples and drawing gaps.
 
+## 3D display regression check
+
+Run the same browser check as GitHub Actions from the repository root.
+
+```sh
+npm ci --ignore-scripts
+npx --no-install playwright install chromium
+npm run test:orientation
+```
+
+The check uses an isolated Chromium context, the repository GLB and local
+Three.js modules. No running server, personal backup or device is required.
+It imports synthetic browser settings, reloads the app and projects the upper
+and lower model nodes through the live camera. It checks both tilt directions,
+heading changes, manual inversion after reload, and agreement across Dashboard
+and both Calibration previews. A renamed GLB node requires updating the fixture.
+The CI job runs on pull requests and pushes to main.
+
 ### IMU transport regression checks
 
 `imu-fifo.test.js` compiles the production FIFO reader against a scripted I2C
 transport. It checks full sample boundaries, incomplete tails, caller capacity,
 pre/post-read alignment, overflow, recovery errors and signed I2C error codes.
 Invalid batches must never reach conversion. Configuration checks cover the
-400 kHz limit, 1666 Hz input, 833 Hz output and 52 Hz offline trace stride.
+400 kHz limit, 1666 Hz input, 833 Hz output and ~64.08 Hz offline trace stride.
 These host tests do not replace validation on the physical sensor.
 # Offline import integrity
 
-`trace-timing.test.js` compiles the production capture ring, schema-2/3 storage
+`trace-timing.test.js` compiles the production capture ring, schema-4 storage
 loader, timed-envelope serializer and BLE chunk writer. Browser decoding and
 import are checked against their real output, including quality flags, CRC,
 follow-through changes, reboot identity, sample-relative timestamps and detector
@@ -88,3 +107,19 @@ restoring the Dashboard chart on navigation, and fit at 390 px viewport width.
 
 Build 149 adds checks for More beside Analyze shot, inline analysis toggling,
 peer details, issue-window review, sorting retention and mobile analysis layout.
+
+Device memory tests compile the production C clear/migration functions and check
+64-record retention, cancellation of writers, partial storage failures, one-time
+migration and preservation of the lifetime counter. UI tests require explicit
+confirmation and a matching response; disconnect cannot report success.
+
+Device calibration coverage includes byte-exact signed wire units, malformed
+backup rejection, token/connection validation, timeout and failed writes, and
+compiled production C for legacy migration, canonical reboot priority, atomic
+restore and disconnect recovery. `scripts/check-device-calibration.mjs` exercises
+export/restore in isolated Chromium with simulated BLE; it does not flash hardware.
+
+Timed center capture tests cover the 5 s draw / 3 s hold deadlines, forward-vector
+averaging across yaw wrap, duplicate sample rejection, data gaps and cancellation.
+`scripts/check-timed-aim-capture.mjs` checks cues at 0/5/8 seconds, old-center and
+zero-offset preservation, and full app integration with Demo at mobile width.

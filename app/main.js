@@ -1,15 +1,15 @@
-import { getReviewCamera } from './ui/review-camera.js?v=aim-pipeline-164';
+import { getReviewCamera } from './ui/review-camera.js?v=aim-pipeline-170';
 // App entry point: build the shared bus + store, wire telemetry and UI, and
 // own the transport lifecycle (connect / disconnect).
 
 import { createStore, EventBus } from "./core/store.js";
-import { TelemetryStore } from "./telemetry/telemetry.js?v=aim-pipeline-164";
+import { TelemetryStore } from "./telemetry/telemetry.js?v=aim-pipeline-170";
 import { detectMountFromGravity } from "./telemetry/mount-mapping.js";
-import { createAimReference } from "./telemetry/aim-projection.js?v=aim-pipeline-164";
-import { aimCaptureReadiness, aimTrackingStatus } from "./telemetry/aim-capture.js?v=aim-pipeline-164";
-import { gyroCalibrationBusy, gyroCalibrationMessage } from "./telemetry/gyro-calibration.js?v=aim-pipeline-164";
-import { createAdapter } from "./device/adapters.js?v=aim-pipeline-164";
-import { mountDashboard, mountCalibrationPreview, mountLog } from "./ui/dashboard.js?v=aim-pipeline-164";
+import { createAimReference } from "./telemetry/aim-projection.js?v=aim-pipeline-170";
+import { aimCaptureReadiness, aimTrackingStatus } from "./telemetry/aim-capture.js?v=aim-pipeline-170";
+import { gyroCalibrationBusy, gyroCalibrationMessage } from "./telemetry/gyro-calibration.js?v=aim-pipeline-170";
+import { createAdapter } from "./device/adapters.js?v=aim-pipeline-170";
+import { mountDashboard, mountCalibrationPreview, mountLog } from "./ui/dashboard.js?v=aim-pipeline-170";
 import {
   MOUNT_ORIENTATIONS,
   cloneMountAxes,
@@ -18,14 +18,14 @@ import {
   mountOrientationSettings,
   mountOrientationState,
   rotateMountAxes,
-} from "./ui/bow-3d.js?v=aim-pipeline-164";
-import { initDb, getAll, get, put, remove, generateUUID } from "./core/db.js?v=aim-pipeline-164";
-import { CloudSyncAdapter } from "./telemetry/sync.js?v=aim-pipeline-164";
-import { mountTraining } from "./ui/training.js?v=aim-pipeline-164";
-import { mountGuide } from "./ui/guide.js?v=aim-pipeline-164";
-import { initDataBackup } from "./ui/data-backup.js?v=aim-pipeline-164";
-import { initHistory } from "./ui/history.js?v=aim-pipeline-164";
-import { generateSampleData, SAMPLE_DEVICE_ID } from "./data/sample-data.js?v=aim-pipeline-164";
+} from "./ui/bow-3d.js?v=aim-pipeline-170";
+import { initDb, getAll, get, put, remove, generateUUID } from "./core/db.js?v=aim-pipeline-170";
+import { CloudSyncAdapter } from "./telemetry/sync.js?v=aim-pipeline-170";
+import { mountTraining } from "./ui/training.js?v=aim-pipeline-170";
+import { mountGuide } from "./ui/guide.js?v=aim-pipeline-170";
+import { initDataBackup } from "./ui/data-backup.js?v=aim-pipeline-170";
+import { initHistory } from "./ui/history.js?v=aim-pipeline-170";
+import { generateSampleData, SAMPLE_DEVICE_ID } from "./data/sample-data.js?v=aim-pipeline-170";
 import {
   formatTargetFaceLabel,
   getTargetFacePreset,
@@ -33,9 +33,18 @@ import {
   targetFaceSummary,
   targetViewSummary,
   targetViewMode as normalizeTargetViewMode,
-} from "./ui/target-face.js?v=aim-pipeline-164";
+} from "./ui/target-face.js?v=aim-pipeline-170";
 
-const APP_BUILD = "aim-pipeline-164";
+import { traceSettingIndex, streamTargetLabel } from "./telemetry/rates.js?v=aim-pipeline-170";
+import { mountRateStatus } from "./ui/rate-status.js?v=aim-pipeline-170";
+
+import { mountDeviceMemory } from "./ui/device-memory.js?v=aim-pipeline-170";
+
+import { mountTimedAimCapture } from "./ui/timed-aim-capture.js?v=aim-pipeline-170";
+import { mountDeviceCalibration } from "./ui/device-calibration.js?v=aim-pipeline-170";
+import { initCalibrationBackup } from "./ui/calibration-backup.js?v=aim-pipeline-170";
+
+const APP_BUILD = "aim-pipeline-170";
 const MODEL_ATTITUDE_VERSION = 3;
 
 const ELEMENT_IDS = [
@@ -71,6 +80,7 @@ const ELEMENT_IDS = [
   "sleepTimeoutSlider", "sleepTimeoutValue",
   "sleepSensSlider", "sleepSensValue", "sleepEnableToggle",
   "viewTraceBtn", "viewTargetBtn", "targetViewModeSelect", "targetViewModeLabel", "targetDistanceSelect", "targetFaceLabel",
+  "timedCaptureAimBtn", "cancelTimedAimBtn", "timedAimCountdown", "timedAimStatus",
   "aimAxesVerified", "captureAimBtn", "clearAimBtn", "aimStatus", "aimExitReviewBtn",
   "aimReverseHorizontal", "aimReverseVertical",
   "gyroCalibrateBtn", "gyroCalibrationStatus",
@@ -93,14 +103,18 @@ const ELEMENT_IDS = [
   "modelInvertRollToggle", "modelInvertPitchToggle", "modelSwapRollPitchToggle", "modelIgnoreYawToggle",
   "modelAxisXValue", "modelAxisYValue", "modelAxisZValue",
   "bowShopCanvas", "bowMaterialColorList",
-  "bufferRateSlider", "bufferRateValue", "bufferNVSToggle",
+  "traceCaptureToggle", "deviceTraceRateValue", "browserTraceRateValue", "liveReportedRateValue", "liveReceivedRateValue", "bufferNVSToggle",
   "followThroughSlider", "followThroughValueMs",
   "streamRateSlider", "streamRateValue",
   "mobileAlertBanner", "mobileAlertText", "closeMobileAlertBtn",
   "bowProfileSelect", "bowModelInput", "drawWeightInput", "bowSpeedInput", "stabilizerSetupInput", "bowNotesInput",
   "saveBowProfileBtn", "deleteBowProfileBtn", "newBowProfileBtn",
   "recentShotsPanel", "recentShotsList",
+  "deviceMemoryCount", "deviceMemoryLatest", "deviceMemoryPending", "deviceMemoryStatus",
+  "refreshDeviceMemoryBtn", "clearDeviceMemoryBtn",
   "exportDataBtn", "importDataBtn", "importDataInput", "dataBackupStatus",
+  "exportDeviceCalibrationBtn", "importDeviceCalibrationBtn", "importDeviceCalibrationInput", "deviceCalibrationStatus",
+  "exportCalibrationBtn", "importCalibrationBtn", "importCalibrationInput", "calibrationBackupStatus",
   "sampleDataCard", "clearSamplesBtn", "sampleDataStatus",
   "toggleLevelTuneBtn", "levelTuneSection", "levelRangeSlider",
   "levelRangeValue", "levelToleranceSlider", "levelToleranceValue",
@@ -246,9 +260,7 @@ const store = createStore({
   modelSwapRollPitch: modelAttitudeMigrated ? false : !!cached.modelSwapRollPitch,
   modelIgnoreYaw: modelAttitudeMigrated ? false : !!cached.modelIgnoreYaw,
   bowMaterialColors: cachedBowMaterialColors,
-  bufferRate: cached.bufferRate !== undefined ? (Number(cached.bufferRate) === 0 ? 0 : Number(cached.bufferRate) === 1 ? 52 : Number(cached.bufferRate) === 2 ? 104 : 208) : 52,
   followThroughMs: cached.followThrough !== undefined ? Number(cached.followThrough) : 1500,
-  streamRate: cached.streamRate !== undefined ? (Number(cached.streamRate) === 0 ? 55 : Number(cached.streamRate) === 1 ? 111 : Number(cached.streamRate) === 2 ? 222 : Number(cached.streamRate) === 3 ? 555 : 1110) : 1110,
   manualRecordingActive: false,
   manualRecordSamples: 0,
   manualRecordElapsedSec: 0,
@@ -263,7 +275,7 @@ function saveSettingsToCache() {
       sleepTimeout: el.sleepTimeoutSlider.value,
       sleepSens: el.sleepSensSlider.value,
       sleepEnable: el.sleepEnableToggle.checked,
-      bufferRate: el.bufferRateSlider.value,
+      bufferRate: traceCaptureIndex(),
       followThrough: el.followThroughSlider.value,
       streamRate: el.streamRateSlider.value,
       bufferNVS: el.bufferNVSToggle.checked,
@@ -320,10 +332,7 @@ function initSettingsFromCache() {
     if (cached.sleepEnable !== undefined) {
       el.sleepEnableToggle.checked = !!cached.sleepEnable;
     }
-    if (cached.bufferRate !== undefined) {
-      el.bufferRateSlider.value = cached.bufferRate;
-      el.bufferRateValue.textContent = bufferRateLabelText(Number(cached.bufferRate));
-    }
+    el.traceCaptureToggle.checked = traceSettingIndex(cached.bufferRate) !== 0;
     if (cached.followThrough !== undefined) {
       el.followThroughSlider.value = cached.followThrough;
       el.followThroughValueMs.textContent = followThroughLabelText(followThroughMs());
@@ -457,6 +466,7 @@ const syncAdapter = new CloudSyncAdapter(bus, store);
 telemetry.syncAdapter = syncAdapter; // Register sync on telemetry store
 
 mountDashboard({ store, telemetry, el });
+mountRateStatus({ store, el, getTraceIndex: traceCaptureIndex });
 mountCalibrationPreview({ store, el });
 mountTraining({ store, telemetry, el, bus });
 mountLog(bus, el.eventLog);
@@ -570,10 +580,10 @@ store.subscribe((state) => {
   }
 
   if (el.zeroBtn) {
-    el.zeroBtn.disabled = !state.connected || (adapter && adapter.name === "Demo");
+    el.zeroBtn.disabled = !!state.aimCaptureActive || !!state.deviceCalibrationBusy || !state.connected || (adapter && adapter.name === "Demo");
   }
   if (el.zeroYawBtn) {
-    el.zeroYawBtn.disabled = !state.connected || (adapter && adapter.name === "Demo");
+    el.zeroYawBtn.disabled = !!state.aimCaptureActive || !!state.deviceCalibrationBusy || !state.connected || (adapter && adapter.name === "Demo");
   }
 
 
@@ -647,6 +657,9 @@ el.clearCloudSettingsBtn.addEventListener("click", async () => {
 });
 
 let adapter = null;
+initCalibrationBackup({ store, el });
+mountDeviceCalibration({ store, bus, el, sendControl: command => adapter?.sendControl(command) ?? Promise.resolve(false) });
+mountDeviceMemory({ store, bus, el, sendControl: command => adapter?.sendControl(command) ?? Promise.resolve(false) });
 
 function transport() {
   // Only Bluetooth (BLE) transport is supported.
@@ -743,19 +756,14 @@ function bufferNvsEnabled() {
   return el.bufferNVSToggle.checked ? 1 : 0;
 }
 
-function bufferRateHz() {
-  const val = Number(el.bufferRateSlider.value);
-  if (val === 0) return 0;
-  if (val === 1) return 52;
-  if (val === 2) return 104;
-  return 208;
+function traceCaptureIndex() {
+  return el.traceCaptureToggle.checked ? Math.max(1, traceSettingIndex(cached.bufferRate)) : 0;
 }
 
-function bufferRateLabelText(val) {
-  if (val === 0) return "Off";
-  if (val === 1) return "Device 52 Hz / Web 208 Hz";
-  if (val === 2) return "Device 104 Hz / Web 416 Hz";
-  return "Device 208 Hz / Web 832 Hz";
+function bufferRateHz() {
+  // Preserve the saved capture enable state; enabled offline rates are fixed
+  // by firmware. The browser's retained capture limit is displayed separately.
+  return traceCaptureIndex() === 0 ? 0 : 52;
 }
 
 function followThroughMs() {
@@ -776,11 +784,7 @@ function streamRateDivider() {
 }
 
 function streamRateLabelText(val) {
-  if (val === 0) return "55 Hz";
-  if (val === 1) return "111 Hz";
-  if (val === 2) return "222 Hz";
-  if (val === 3) return "555 Hz";
-  return "1110 Hz (Max)";
+  return streamTargetLabel(val);
 }
 
 function reviewSampleRateHz(state) {
@@ -870,7 +874,7 @@ el.discardRecordBtn.addEventListener("click", () => {
   }
 });
 el.zeroBtn.addEventListener("click", () => {
-  if (!adapter) return;
+  if (!adapter || store.get().deviceCalibrationBusy) return;
 
   const roll = store.get().roll || 0;
   const pitch = store.get().pitch || 0;
@@ -942,9 +946,18 @@ for (const key of ["aimReverseHorizontal", "aimReverseVertical"]) {
     bus.emit("log", "Target direction changed. Hold the pin at the center and capture again.");
   });
 }
+function commitAimReference(reference) {
+  store.set({ aimReference: { ...reference, id: generateUUID() }, aim: null, chartView: "target" });
+  saveSettingsToCache();
+  bus.emit("log", reference.capture?.method === "timed-hold"
+    ? `Aiming center captured from ${reference.capture.sampleCount} samples during a 3-second hold.`
+    : "Aiming center captured. Relative ray tracking is active; this does not change the level zero.");
+}
+mountTimedAimCapture({ store, bus, el, onCapture: commitAimReference });
 el.captureAimBtn.addEventListener("click", () => {
   const state = store.get();
   const readiness = aimCaptureReadiness(state);
+  if (state.aimCaptureActive) return;
   if (!readiness.ready) {
     el.aimStatus.textContent = readiness.reason;
     return;
@@ -960,9 +973,7 @@ el.captureAimBtn.addEventListener("click", () => {
     bus.emit("log", "Cannot capture aiming reference: orientation is missing or the bow points vertically.");
     return;
   }
-  store.set({ aimReference: { ...reference, id: generateUUID() }, aim: null, chartView: "target" });
-  saveSettingsToCache();
-  bus.emit("log", "Aiming center captured. Relative ray tracking is active; this does not change the level zero.");
+  commitAimReference(reference);
 });
 el.clearAimBtn.addEventListener("click", () => store.set({ aimReference: null, aim: null }));
 el.aimExitReviewBtn.addEventListener("click", () => el.exitReviewBtn.click());
@@ -973,18 +984,20 @@ store.subscribe((state) => {
     gyroCalibrationTimeout = null;
   }
   el.gyroCalibrateBtn.disabled = state.statusMode !== "live" || !state.gyroCalibration ||
-    gyroCalibrationBusy(state) || !!state.reviewMode;
+    gyroCalibrationBusy(state) || !!state.aimCaptureActive || !!state.reviewMode;
   el.gyroCalibrationStatus.textContent = gyroCalibrationMessage(state);
   el.aimAxesVerified.checked = !!state.aimAxesVerified;
+  el.aimAxesVerified.disabled = !!state.aimCaptureActive;
   for (const key of ["aimReverseHorizontal", "aimReverseVertical"]) {
     el[key].checked = !!state[key];
-    el[key].disabled = !!state.reviewMode;
+    el[key].disabled = !!state.aimCaptureActive || !!state.reviewMode;
   }
-  el.captureAimBtn.disabled = !readiness.ready;
+  el.captureAimBtn.disabled = !!state.aimCaptureActive || !readiness.ready;
   el.captureAimBtn.title = readiness.reason;
   el.aimExitReviewBtn.hidden = !state.reviewMode;
-  el.clearAimBtn.disabled = !state.aimReference || state.reviewMode;
-  el.aimStatus.textContent = !readiness.ready ? readiness.reason : state.aimReference
+  el.clearAimBtn.disabled = !!state.aimCaptureActive || !state.aimReference || state.reviewMode;
+  el.aimStatus.textContent = state.aimCaptureActive ? "Timed capture in progress — follow the countdown and sound cues."
+    : !readiness.ready ? readiness.reason : state.aimReference
     ? aimTrackingStatus(state.aimReference, state.aim).reason
     : readiness.reason;
 });
@@ -1089,16 +1102,10 @@ el.sleepSensSlider.addEventListener("change", () => {
   saveSettingsToCache();
 });
 
-el.bufferRateSlider.addEventListener("input", () => {
-  const val = Number(el.bufferRateSlider.value);
-  el.bufferRateValue.textContent = bufferRateLabelText(val);
-});
-el.bufferRateSlider.addEventListener("change", () => {
-  const hz = bufferRateHz();
-  const command = `bufrate:${hz}`;
-  if (adapter) adapter.sendControl(command);
-  else bus.emit("log", "Connect over BLE to apply the buffer rate.");
+el.traceCaptureToggle.addEventListener("change", () => {
+  if (adapter) adapter.sendControl(`bufrate:${bufferRateHz()}`);
   saveSettingsToCache();
+  store.set({}); // Refresh read-only capture information.
 });
 
 el.followThroughSlider.addEventListener("input", () => {

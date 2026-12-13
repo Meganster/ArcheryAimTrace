@@ -1,5 +1,5 @@
 export function gyroCalibrationBusy(state) {
-  return state.gyroCalibration?.status === 1 || state.gyroCalibration?.status === 5;
+  return !!state.deviceCalibrationBusy || state.gyroCalibration?.status === 1 || state.gyroCalibration?.status === 5;
 }
 
 function rejectionDetail(cal) {

@@ -1,13 +1,13 @@
 // Steady Aim Training Game UI Module
 // Runs the set/repetition program, audio cues, hold traces and saved results.
 
-import { saveShotWithTrace, generateUUID } from "../core/db.js?v=aim-pipeline-164";
-import { computeFloatScoreFromTrace } from "../telemetry/score.js?v=aim-pipeline-164";
-import { drawTargetFace, getTargetViewPreset } from "./target-face.js?v=aim-pipeline-164";
-import { drawAimTrace, hasAimTrace } from "./aim-trace.js?v=aim-pipeline-164";
-import { aimAngles } from "../telemetry/aim-projection.js?v=aim-pipeline-164";
+import { saveShotWithTrace, generateUUID } from "../core/db.js?v=aim-pipeline-170";
+import { computeFloatScoreFromTrace } from "../telemetry/score.js?v=aim-pipeline-170";
+import { drawTargetFace, getTargetViewPreset } from "./target-face.js?v=aim-pipeline-170";
+import { drawAimTrace, hasAimTrace } from "./aim-trace.js?v=aim-pipeline-170";
+import { aimAngles } from "../telemetry/aim-projection.js?v=aim-pipeline-170";
 
-import { createTrainingClock, STEADY_AIM_PROGRAM, TRAINING_LIMITS, validateTrainingProgram, trainingPhases } from "./training-program.js?v=aim-pipeline-164";
+import { createTrainingClock, STEADY_AIM_PROGRAM, TRAINING_LIMITS, validateTrainingProgram, trainingPhases } from "./training-program.js?v=aim-pipeline-170";
 
 // Marker colors that must flip with the page theme (white on the classic dark
 // canvas, ink on light themes). Falls back to the classic palette when the
@@ -151,7 +151,7 @@ export function mountTraining({ store, telemetry, el, bus }) {
     }
 
     if (el.startTrainingBtn) {
-      el.startTrainingBtn.disabled = !connected || gameState !== "idle";
+      el.startTrainingBtn.disabled = !!state.aimCaptureActive || !connected || gameState !== "idle";
     }
 
     if (el.trainingStatusText && el.trainingStatusDesc) {
@@ -442,13 +442,14 @@ export function mountTraining({ store, telemetry, el, bus }) {
   }
 
   async function startSession() {
-    if (gameState !== "idle" || !store.get().connected) return;
+    if (gameState !== "idle" || !store.get().connected || store.get().aimCaptureActive) return;
     const selected = readSettings(true);
     if (!selected) return;
     program = selected;
     clock = createTrainingClock(program);
     lockSettings(true);
     gameState = "starting";
+    store.set({ trainingActive: true });
     const token = ++runToken;
     holds = [];
     updateSaveStatus();
@@ -596,6 +597,7 @@ export function mountTraining({ store, telemetry, el, bus }) {
       cancelAnimationFrame(animationFrame);
     } else stopActivity();
     gameState = "finished";
+    store.set({ trainingActive: false });
     el.cancelTrainingBtn.classList.add("hidden");
     el.pauseTrainingBtn.classList.add("hidden");
     el.startTrainingBtn.classList.add("hidden");
@@ -753,10 +755,11 @@ export function mountTraining({ store, telemetry, el, bus }) {
   function resetToIdle() {
     stopActivity();
     gameState = "idle";
+    store.set({ trainingActive: false });
     el.cancelTrainingBtn.classList.add("hidden");
     el.pauseTrainingBtn.classList.add("hidden");
     el.startTrainingBtn.classList.remove("hidden");
-    el.startTrainingBtn.disabled = !store.get().connected;
+    el.startTrainingBtn.disabled = !!store.get().aimCaptureActive || !store.get().connected;
     el.trainingDisplayActive.classList.add("hidden");
     el.trainingTargetWrapper.classList.add("hidden");
     el.trainingResultsCard.classList.add("hidden");

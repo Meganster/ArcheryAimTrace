@@ -3,23 +3,23 @@
 // rolling trace buffer for the chart. It is the only thing that writes app
 // state into the reactive store.
 
-import { put, get, getAll, generateUUID } from "../core/db.js?v=aim-pipeline-164";
-import { captureAimPoint } from "./aim-projection.js?v=aim-pipeline-164";
+import { put, get, getAll, generateUUID } from "../core/db.js?v=aim-pipeline-170";
+import { captureAimPoint } from "./aim-projection.js?v=aim-pipeline-170";
 import {
   buildShotTraceRecord,
   buildFirmwareTraceRecord,
   extractMicWindow,
-} from "../protocol/trace.js?v=aim-pipeline-164";
+} from "../protocol/trace.js?v=aim-pipeline-170";
 import {
   computeFloatScoreFromTrace,
   computeLiveFloatScore,
   FLOAT_SCORE_VERSION,
-} from "./score.js?v=aim-pipeline-164";
+} from "./score.js?v=aim-pipeline-170";
 
-import { offlineShotFields, shotStoredAt, sameDeviceEvent } from "../core/shot-record.js?v=aim-pipeline-164";
+import { offlineShotFields, shotStoredAt, sameDeviceEvent } from "../core/shot-record.js?v=aim-pipeline-170";
 
-import { withOfflineAnalysis, offlineShotSummary } from './offline-aim.js?v=aim-pipeline-164';
-import { traceForReview } from '../protocol/trace.js?v=aim-pipeline-164';
+import { withOfflineAnalysis, offlineShotSummary } from './offline-aim.js?v=aim-pipeline-170';
+import { traceForReview } from '../protocol/trace.js?v=aim-pipeline-170';
 
 export const MAX_TRACE_POINTS = 1000;
 
@@ -27,7 +27,7 @@ const ACCEL_TILT_MIN_G = 0.7;
 const ACCEL_TILT_MAX_G = 1.35;
 const ORIENTATION_CORRECTION_TIME_S = 0.45;
 const MAX_ORIENTATION_DT_S = 0.05;
-const BROWSER_SHOT_TRACE_RATES = [0, 208, 416, 832];
+import { BROWSER_TRACE_RATES as BROWSER_SHOT_TRACE_RATES, traceSettingIndex } from "./rates.js?v=aim-pipeline-170";
 const BROWSER_SHOT_TRACE_SECONDS = 20;
 const BROWSER_SHOT_PRE_MS = 3500;
 const DEFAULT_FOLLOW_THROUGH_MS = 1500;
@@ -109,10 +109,7 @@ function configuredFollowThroughMs() {
 function configuredBrowserShotTraceRateHz() {
   try {
     const settings = JSON.parse(localStorage.getItem("openfloat_settings") || "{}");
-    const index = Number(settings.bufferRate);
-    if (Number.isInteger(index) && index >= 0 && index < BROWSER_SHOT_TRACE_RATES.length) {
-      return BROWSER_SHOT_TRACE_RATES[index];
-    }
+    return BROWSER_SHOT_TRACE_RATES[traceSettingIndex(settings.bufferRate)];
   } catch (_) {}
   return BROWSER_SHOT_TRACE_RATES[1];
 }
@@ -211,7 +208,7 @@ export class TelemetryStore {
         statusMode: mode,
         statusText: text,
         connected: mode === "live" || mode === "demo",
-        ...((mode !== "live" && mode !== "demo") ? { aimReference: null, aim: null, aimAxesVerified: false, lastSampleReceivedAt: null, gyroCalibration: null, gyroCalibrationError: null } : {}),
+        ...((mode !== "live" && mode !== "demo") ? { aimReference: null, aim: null, aimAxesVerified: false, lastSampleReceivedAt: null, gyroCalibration: null, gyroCalibrationError: null, deviceTraceRateHz: null } : {}),
       });
     });
 
@@ -1271,6 +1268,10 @@ export class TelemetryStore {
         rawBytes: new Uint8Array(bytes), bytesPerPoint: pending.pointStride, deviceShotId: chunk.shotId });
       let existing = await this.db.get("shot_traces", shotRecord.id);
       const timing = traceRecord.timing;
+      if (this.store.get().statusMode === "live" && timing.version === 3 && timing.samplePeriodUs > 0) {
+        // Describes this recorded trace, not necessarily current device settings.
+        this.store.set({ deviceTraceRateHz: 1e6 / timing.samplePeriodUs });
+      }
       if (timing.version === 3 && timing.bootId) {
         const matching = (await this.db.getAll("shots")).find((record) =>
           record.device_id === shotRecord.device_id && record.device_shot_id === chunk.shotId &&

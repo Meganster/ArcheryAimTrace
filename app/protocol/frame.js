@@ -1,3 +1,5 @@
+import { parseDeviceCalibrationFrame } from "./calibration.js?v=aim-pipeline-170";
+
 // ArcheryAimTrace telemetry frame parsing.
 //
 // Single source of truth for the on-wire formats shared by every transport:
@@ -206,6 +208,20 @@ export function parseBinaryStorageFrame(bytes, offset = 0) {
   };
 }
 
+// Device memory is distinct from the pending-import queue (type 5).
+export function parseBinaryMemoryFrame(bytes, offset = 0) {
+  if (bytes.length - offset < BINARY_FRAME_LEN || bytes[offset] !== MAGIC_O ||
+      bytes[offset + 1] !== MAGIC_F || bytes[offset + 2] !== 1 || bytes[offset + 3] !== 9) return null;
+  const v = new DataView(bytes.buffer, bytes.byteOffset + offset, BINARY_FRAME_LEN);
+  const schema = v.getUint8(4), status = v.getUint8(5);
+  const count = v.getUint16(6, true), capacity = v.getUint16(8, true);
+  const latestId = v.getUint32(12, true);
+  if (schema !== 1 || status > 3 || !capacity || count > capacity ||
+      (!count && latestId) || (count && !latestId) || v.getUint8(18) > 1 || v.getUint8(19) > 1) return null;
+  return { status, count, capacity, pending: v.getUint16(10, true), latestId: latestId || null,
+    token: v.getUint16(16, true), persistent: !!v.getUint8(18), capturing: !!v.getUint8(19) };
+}
+
 export function parseBinaryTraceStatusFrame(bytes, offset = 0) {
   if (bytes.length - offset < BINARY_FRAME_LEN) return null;
   if (bytes[offset] !== MAGIC_O || bytes[offset + 1] !== MAGIC_F) return null;
@@ -306,6 +322,14 @@ export function decodeBinaryFrame(bytes, offset = 0) {
   if (bytes[offset + 3] === 3) {
     const sync = parseBinaryCountFrame(bytes, offset);
     return sync && { kind: "count", count: sync.count, byteLength: BINARY_FRAME_LEN };
+  }
+  if (bytes[offset + 3] === 10) {
+    const calibration = parseDeviceCalibrationFrame(bytes, offset);
+    return calibration && { kind: "device-calibration", calibration, byteLength: BINARY_FRAME_LEN };
+  }
+  if (bytes[offset + 3] === 9) {
+    const memory = parseBinaryMemoryFrame(bytes, offset);
+    return memory && { kind: "memory", memory, byteLength: BINARY_FRAME_LEN };
   }
   if (bytes[offset + 3] === 5) {
     const storage = parseBinaryStorageFrame(bytes, offset);

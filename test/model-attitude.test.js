@@ -12,9 +12,9 @@ test('model cant and pitch retain calibrator directions at nonzero calibration o
     close(zero.x, 0); close(zero.y, 0); close(zero.z, 0);
     for (const delta of [-25, 25]) {
       const cant = calibratedModelPose({ roll: roll + delta, pitch, yaw }, settings);
-      close(cant.x, radians(delta)); close(cant.y, 0); close(cant.z, 0);
+      close(cant.x, -radians(delta)); close(cant.y, 0); close(cant.z, 0);
       const tilt = calibratedModelPose({ roll, pitch: pitch + delta, yaw }, settings);
-      close(tilt.x, 0); close(tilt.y, 0); close(tilt.z, -radians(delta));
+      close(tilt.x, 0); close(tilt.y, 0); close(tilt.z, radians(delta));
     }
   }
 });
@@ -42,7 +42,7 @@ test('Dashboard and calibrator share axis options; preview adds only its fixed h
           close(main.x, preview.x); close(main.z, preview.z);
           close(preview.y - main.y, radians(12));
           close(main.y, modelIgnoreYaw ? 0 : radians(-91.5));
-          assert.equal(main.order, 'XYZ');
+          assert.equal(main.order, 'YZX');
         }
       }
     }

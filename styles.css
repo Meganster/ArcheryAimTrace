@@ -4073,3 +4073,13 @@ canvas,
 @media (max-width: 768px) {
   #tabCalibration .settings-workspace { grid-template-columns: minmax(0, 1fr); }
 }
+
+.device-memory-metrics { display:flex; flex-wrap:wrap; gap:16px 28px; }
+.device-memory-metrics > div { display:flex; flex-direction:column; gap:5px; color:var(--muted); font-size:12px; }
+.device-memory-metrics strong { color:var(--text); font-size:20px; }
+.device-memory-panel .note { overflow-wrap:anywhere; }
+
+.device-memory-panel button.danger { color:var(--red); border-color:var(--red); }
+
+.timed-aim-controls { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+#timedAimCountdown:not(:empty) { font-size:24px; color:var(--cyan); font-variant-numeric:tabular-nums; }

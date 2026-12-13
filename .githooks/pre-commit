@@ -1,0 +1,6 @@
+#!/bin/sh
+# Git still tracks the image published by Actions, even though *.hex is ignored.
+if ! git diff --cached --quiet --no-renames -- ':(icase,glob)**/*.hex'; then
+    echo 'HEX files are managed by GitHub Actions. Unstage HEX changes before committing.' >&2
+    exit 1
+fi

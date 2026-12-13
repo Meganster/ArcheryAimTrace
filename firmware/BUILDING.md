@@ -10,29 +10,88 @@ envelope, and streams telemetry to the web app over BLE.
 - Device UI: user LED (status + shot pulse), user button (calibration), and the
   BLE/serial telemetry stream
 
-## Archived local firmware image (21 October 2026)
+## Current 64-shot memory build (6 December 2026)
 
-This pre-rename image is kept locally for recovery and still advertises its old
-BLE name. It is not a release of the renamed source. Build the current source
-below for the new device name. The image uses left-side, components-outward,
-USB-to-string mounting:
-`artifacts/openfloat-xiao-nrf54l15-left-usb-string-timed-v5-2026-10-21.hex`
-when the locally prepared image is available. This ignored directory is not
-part of a source checkout; otherwise build the left-side profile below.
-SHA-256: `8c368ec7fd97d6f335fa1648d77e6a0d7be0a97f41e6bf6cec514cdebc29d55c`.
-Built with NCS v3.3.0; Flash 179128 B, RAM 83828 B. The adjacent JSON manifest
-records source hashes and HEX validation. Flashing remains a manual step.
+The current source retains 64 event records and 64 traces. Offline sampling is
+1666 / 2 / 13 = 64.076923 Hz, with 320 seven-byte points per five-second trace.
+Each stored trace is 2304 bytes; 64 traces use 147456 bytes before ZMS overhead.
+The 384 KiB settings partition is unchanged. IMU sampling, fusion, shot detection
+and gyro calibration are unchanged; the denser trace improves time resolution,
+not the intrinsic angular accuracy of the sensor.
 
-Use web build `aim-pipeline-142` or later for the new envelope. The image adds
-sample-clock capture, detector timing, boot identity and CRC-protected metadata;
-orientation fusion and gyro bias calibration are unchanged. Existing schema-2
-slots remain readable. The HEX contains no settings-storage data; a programmer's
-full-chip erase can nevertheless remove saved settings and traces.
+**On the first boot after upgrading from an older storage schema, this firmware
+deletes all on-device shot records and trace slots (including the old 80 slots).**
+Browser Saved Shots are independent and remain readable. The migration leaves
+the lifetime counter, mounting calibration and gyro bias intact. If deletion
+fails, the firmware stops before starting capture and retries migration on reboot.
+The migration marker is committed only after all deletion writes succeed.
 
-See [offline trace protocol](../docs/reference/offline-trace-v3.md). This image
-has been compiled and tested with production C/browser fixtures, but not flashed
-or tested on a physical bow by the agent. Per-shot pin projection remains the
-next application stage.
+Dashboard → Device memory requires this firmware. It reports committed traces,
+capacity, pending event imports, and the highest retained trace ID. Refresh queries
+the device; Delete all device records clears device records after confirmation.
+Old firmware does not support these controls. Deletion keeps the lifetime counter,
+calibration and browser history. Counts may differ because importing acknowledges
+an event but does not delete its retained trace.
+
+The wire trace envelope remains version 3; only the internal storage schema is 4.
+Use web build `aim-pipeline-166` or newer to accept 320-point traces.
+
+## Published firmware
+
+The Firmware workflow builds on every branch push, including pushes to `main`.
+A manual run on a branch also publishes to that branch. Pull requests only
+validate the build. When the image changes, the bot commits just
+[current_firmware.hex](current_firmware.hex) to the branch it built, provided
+the branch still points to the source commit. Sync the bot commit before
+pushing again. The published image uses the `left-side-usb-string` profile.
+
+Each distinct HEX gets a GitHub Release with a single `current_firmware.hex`
+asset. The tag is `firmware-<first 16 characters of the SHA-256 digest>`.
+The release notes include the full digest. The default branch publishes
+stable releases marked **Latest**. Other branches publish **Pre-release**
+builds. When the default branch builds an existing preview, the workflow
+verifies its asset and promotes the same release, keeping the original tag.
+
+An unchanged image reuses its release. If publication fails after the image
+commit, retry the failed job or run **Firmware** manually on the branch.
+Older downloads remain available under **Releases**.
+
+Keep local builds in a build directory or `firmware/artifacts/`. Git ignores
+new HEX files, but the bot's published file is tracked. To block accidental
+HEX commits in a new clone, run the following from the repository root if
+you use the default hooks directory and have no existing pre-commit hook.
+
+```sh
+test ! -e .git/hooks/pre-commit && install -m 755 .githooks/pre-commit .git/hooks/pre-commit
+```
+
+## Device calibration backup (web build 168)
+
+Settings → Calibration → Sensor calibration provides **Export device calibration**
+and **Restore device calibration** while connected to a real sensor. Export reads
+a fresh, acknowledged snapshot of the values stored on the device. It includes the
+firmware mounting profile, level-zero offsets and gyroscope bias, including flags
+for groups that have never been calibrated. It excludes the browser model/axis
+settings and Pin at center. Use the separate browser backup for browser settings.
+
+Restore validates units, ranges and the firmware profile, then commits all device
+calibration fields as one Settings value (`openfloat/cal_v1`). Live values change
+only after that write succeeds. The web waits for a matching device reply and
+checks the returned values; a BLE write or lost connection is not confirmation.
+Use a backup only with the same physical sensor and mounting: the file deliberately
+contains no device serial number and cannot prove physical-device identity.
+
+The first upgraded boot reads existing `orientation_zero` and `gyro_bias_v2`
+records if no canonical record exists, retaining valid matching-profile values.
+Normal zero and gyro calibration now update the same canonical record, preserving
+the other group. New canonical records take priority over old keys on reboot.
+Updating without a full-chip erase retains these values. The HEX has no settings
+partition data, but a programmer's Erase All / Recover can still erase calibration.
+
+Older firmware cannot answer the new export command. Install this firmware without
+full-chip erase, reconnect, then export the retained calibration. Capture Pin at
+center again after reconnecting or restoring; absolute yaw and the aiming center
+are not persistent calibration. Keep the bow stationary during restore.
 
 ## Prerequisites
 
@@ -241,7 +300,7 @@ LSM6DS3TR-C supports I2C up to **400 kHz**, per table 7 of the
 The former 1 MHz bus configuration exceeded this specification. The current
 1666 Hz input produces ~20 kB/s of payload, leaving room for transaction and
 status overhead at 400 kHz. The output averages two samples (about 833 Hz).
-Offline 52 Hz traces use stride 16 so their duration remains consistent.
+Offline ~64.08 Hz traces use stride 13; 320 points retain the five-second window.
 
 FIFO reads start at pattern 0 and contain only complete six-word samples;
 a trailing partial sample remains in hardware. Maximum burst size is 192 bytes.
@@ -263,10 +322,8 @@ seconds). Leave the bow untouched until saving completes, about nine seconds tot
 Raw gyro conversion now uses the LSM6DS3TR-C sensitivity of **70 mdps/LSB** for
 ±2000 dps, from [ST's datasheet, table 3](https://www.st.com/resource/en/datasheet/lsm6ds3tr-c.pdf).
 The former full-scale/32768 formula gave 61.035 mdps/LSB and understated rates.
-This correction increases reported rates/noise by 1.14688; it does not explain
-or cure the user's high noise. The observed 1.606 dps raw standard deviation is
-not evidence that this is normal sensor noise. Its physical/data-path origin
-remains unconfirmed without a recording or further device measurements.
+This correction scales reported rates and noise by 1.14688. The conversion
+factor alone cannot establish the source of measurement noise.
 
 Calibration evaluates DC bias precision separately from raw sample dispersion:
 
@@ -288,11 +345,12 @@ while aiming. Bias is subtracted before Madgwick integration. A rejected attempt
 retains the prior usable bias. High raw noise alone cannot certify a bad mean,
 and passing calibration does not prove sensor health or eliminate yaw drift.
 
-The `openfloat/gyro_bias_v2` NVS record contains four int32 values: mounting profile
+The legacy `openfloat/gyro_bias_v2` NVS record contains four int32 values: mounting profile
 and XYZ bias in milli-degrees/second. Values are bounded to ±5 dps per axis;
 another mounting profile invalidates the record. The old `openfloat/gyro_bias`
-key is ignored because it used the incorrect conversion. Recalibration is
-required after this firmware upgrade. NVS writes run outside the IMU loop;
+key is ignored because it used the incorrect conversion. Only devices still using
+that older conversion need recalibration; valid `gyro_bias_v2` values migrate
+without recalibration to `cal_v1` as described above. Ordinary calibration writes run outside the IMU loop;
 save failure is reported separately from application in RAM.
 
 BLE commands are `gyrobias` (begin) and `gyrobias?` (status). The existing live

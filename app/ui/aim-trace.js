@@ -1,7 +1,7 @@
-import { validAimPoint } from "../telemetry/aim-projection.js?v=aim-pipeline-164";
-import { drawTargetFace } from "./target-face.js?v=aim-pipeline-164";
+import { validAimPoint } from "../telemetry/aim-projection.js?v=aim-pipeline-170";
+import { drawTargetFace } from "./target-face.js?v=aim-pipeline-170";
 
-import { cameraPointUsable } from './review-camera.js?v=aim-pipeline-164';
+import { cameraPointUsable } from './review-camera.js?v=aim-pipeline-170';
 
 export function hasAimTrace(data) {
   return data.some((point) => point.aim?.version === 1);

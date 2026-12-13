@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const browser = await chromium.launch({ headless: true, ...(process.env.BROWSER_EXECUTABLE ? { executablePath: process.env.BROWSER_EXECUTABLE } : {}) });
+try {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const base = process.env.BASE_URL || 'http://127.0.0.1:4180';
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
+  await page.route(`${base}/`, route => route.fulfill({ contentType: 'text/html', body: html }));
+  await page.goto(base);
+  await page.evaluate(async () => {
+    const { createStore, EventBus } = await import('/app/core/store.js');
+    const { mountDeviceMemory } = await import('/app/ui/device-memory.js?v=aim-pipeline-170');
+    const db = await import('/app/core/db.js?v=aim-pipeline-170');
+    await db.put('shots', { id: 'browser-copy', label: 'Already imported' });
+    const store = createStore({ connected: true, statusMode: 'live' }), bus = new EventBus();
+    const el = Object.fromEntries([...document.querySelectorAll('[id]')].map(e => [e.id, e]));
+    const commands = [];
+    let memory = { status: 0, count: 40, capacity: 64, pending: 2, latestId: 70001, token: 0, capturing: true, persistent: true };
+    mountDeviceMemory({ store, bus, el, sendControl: async command => {
+      commands.push(command);
+      if (command.startsWith('memclear:')) memory = { ...memory, status: 2, count: 0, pending: 0, latestId: null, token: Number(command.split(':')[1]) };
+      setTimeout(() => bus.emit('device-memory', memory), 50);
+      return true;
+    } });
+    window.fixture = { store, bus, commands, db, report: () => bus.emit('device-memory', memory) };
+  });
+  assert.equal(await page.locator('#clearDeviceMemoryBtn').isDisabled(), true);
+  await page.locator('#refreshDeviceMemoryBtn').click();
+  await page.waitForFunction(() => document.getElementById('deviceMemoryCount').textContent === '40 / 64');
+  assert.equal(await page.locator('#deviceMemoryLatest').textContent(), '#70001');
+  assert.equal(await page.locator('#deviceMemoryPending').textContent(), '2');
+  page.once('dialog', d => d.dismiss());
+  await page.locator('#clearDeviceMemoryBtn').click();
+  assert.equal(await page.evaluate(() => fixture.commands.filter(c => c.startsWith('memclear:')).length), 0);
+  await page.locator('.device-memory-panel').screenshot({ path: join(tmpdir(), 'aimtrace-device-memory-desktop.png') });
+  page.once('dialog', d => d.accept());
+  await page.locator('#clearDeviceMemoryBtn').click();
+  await page.waitForFunction(() => document.getElementById('deviceMemoryStatus').textContent.startsWith('Device records deleted'));
+  assert.equal(await page.locator('#deviceMemoryCount').textContent(), '0 / 64');
+  assert.equal(await page.evaluate(async () => (await fixture.db.getAll('shots')).length), 1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.device-memory-panel').scrollIntoViewIfNeeded();
+  const bounds = await page.locator('.device-memory-panel').boundingBox();
+  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 391);
+  await page.locator('.device-memory-panel').screenshot({ path: join(tmpdir(), 'aimtrace-device-memory-mobile.png') });
+  await page.evaluate(() => { fixture.store.set({ connected: false }); fixture.bus.emit('status', { mode: '' }); });
+  assert.equal(await page.locator('#deviceMemoryCount').textContent(), '—');
+  assert.equal(await page.locator('#clearDeviceMemoryBtn').isDisabled(), true);
+  assert.deepEqual(errors, []);
+  console.log(JSON.stringify({ deviceMemory: true, confirmation: true, browserHistoryKept: true, disconnect: true, mobile: true, errors }));
+} finally { await browser.close(); }

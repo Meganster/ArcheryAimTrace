@@ -16,6 +16,7 @@
 *.blend  binary
 *.blend1 binary
 *.glb    binary
+/firmware/current_firmware.hex binary
 *.stl    binary
 *.FCStd  binary
 *.png    binary

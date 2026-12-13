@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ArcheryAimTrace</title>
-  <link rel="stylesheet" href="styles.css?v=aim-pipeline-164">
+  <link rel="stylesheet" href="styles.css?v=aim-pipeline-170">
   <link rel="stylesheet" href="theme-graph-paper.css?v=proto-2" id="graphThemeLink">
   <meta name="theme-color" content="#061014" id="themeMetaColor">
   <script>
@@ -38,15 +38,15 @@
     })();
   </script>
   <link rel="manifest" href="manifest.json">
-  <link rel="icon" href="favicon.ico?v=aim-pipeline-164" sizes="any">
-  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=aim-pipeline-164">
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=aim-pipeline-164">
+  <link rel="icon" href="favicon.ico?v=aim-pipeline-170" sizes="any">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=aim-pipeline-170">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=aim-pipeline-170">
 </head>
 <body>
   <div class="app">
     <header>
       <div class="brand">
-        <img class="mark" src="icon-192.png?v=aim-pipeline-164" width="38" height="38" alt="">
+        <img class="mark" src="icon-192.png?v=aim-pipeline-170" width="38" height="38" alt="">
         <div>
           <h1>ArcheryAimTrace</h1>
           <p class="subtitle">Real-time bow movement, release quality, and practice history</p>
@@ -252,6 +252,21 @@
             <div id="reviewOfflineReport" hidden></div>
 
           </div>
+
+          <section class="panel device-memory-panel" aria-labelledby="deviceMemoryTitle">
+            <div class="panel-head">
+              <h2 id="deviceMemoryTitle">Device memory</h2>
+              <button id="refreshDeviceMemoryBtn" class="secondary mini-btn" type="button" disabled>Refresh</button>
+            </div>
+            <div class="device-memory-metrics">
+              <div>Saved traces <strong id="deviceMemoryCount">—</strong></div>
+              <div>Latest saved trace <strong id="deviceMemoryLatest">—</strong></div>
+              <div>Pending import <strong id="deviceMemoryPending">—</strong></div>
+            </div>
+            <p id="deviceMemoryStatus" class="note" role="status">Connect the sensor to read its memory.</p>
+            <p class="note">Imported traces can remain on the sensor until overwritten. Saved Shots is your separate browser history.</p>
+            <button id="clearDeviceMemoryBtn" class="danger mini-btn" type="button" disabled>Delete all device records…</button>
+          </section>
 
           <!-- Recent Shots Panel -->
           <div class="panel recent-shots-panel" id="recentShotsPanel">
@@ -474,14 +489,18 @@
                 <p class="note">Post-release recording delay before freezing trace.</p>
               </div>
               <div class="field">
-                <label for="bufferRateSlider">Trace Buffer Rate - <span id="bufferRateValue">Device 52 Hz / Web 208 Hz</span></label>
-                <input type="range" id="bufferRateSlider" min="0" max="3" step="1" value="1">
-                <p class="note">Off disables trace capture. Any enabled value keeps offline sessions at 52 Hz so the sensor retains 80 complete shots; the browser still uses the higher local rate shown above.</p>
+                <label>Trace recording rates</label>
+                <label><input type="checkbox" id="traceCaptureToggle" checked> Enable trace capture</label>
+                <div><strong>Device:</strong> <span id="deviceTraceRateValue">Not reported · download a trace to read its rate</span></div>
+                <div><strong>Browser:</strong> <span id="browserTraceRateValue">Up to 208 Hz · local capture limit</span></div>
+                <p class="note">Bundled firmware records offline traces at about 64.08 Hz and retains 64 shots. The device rate above comes from the last downloaded trace, not a query of current settings. Browser capture can only use samples received over Bluetooth.</p>
               </div>
               <div class="field">
-                <label for="streamRateSlider">Live Stream Rate - <span id="streamRateValue">1110 Hz (Max)</span></label>
+                <label for="streamRateSlider">Live Stream Limit - <span id="streamRateValue">≈833.0 Hz (Max)</span></label>
                 <input type="range" id="streamRateSlider" min="0" max="4" step="1" value="4">
-                <p class="note">Telemetry frame transmission rate over BLE.</p>
+                <div id="liveReportedRateValue">Not connected</div>
+                <div id="liveReceivedRateValue" class="note"></div>
+                <p class="note">The slider sets a stream divider; its target assumes the bundled firmware. Readouts show the interval reported by live packets and approximate samples received per second. This is separate from the trace recording rate.</p>
               </div>
               <div class="field">
                 <label for="bufferNVSToggle" style="display: inline-flex; align-items: center; cursor: pointer;">
@@ -595,6 +614,25 @@
       </div>
         <div id="tabCalibration" class="settings-view hidden-view">
           <section class="settings-workspace">
+          <section class="panel settings-card settings-card-wide">
+            <h3>Calibration backup</h3>
+            <p class="note">Save browser axes, 3D alignment, direction reversals and displayed zero offsets to a file. Import while disconnected; the page will reload.</p>
+            <div class="settings-actions-group">
+              <button id="exportCalibrationBtn" type="button" class="primary">Export browser calibration</button>
+              <button id="importCalibrationBtn" type="button" class="secondary">Import browser calibration</button>
+              <input id="importCalibrationInput" type="file" accept=".json,application/json" hidden>
+            </div>
+            <p id="calibrationBackupStatus" class="note" role="status">Pin at center must be captured again after reconnecting. This file does not back up or restore calibration stored inside the sensor.</p>
+            <h4>Sensor calibration</h4>
+            <p class="note">Read and save the level zero and gyroscope bias stored in the connected sensor. Restore only to the same sensor and mounting. Pin at center is not included.</p>
+            <div class="settings-actions-group">
+              <button id="exportDeviceCalibrationBtn" type="button" class="primary" disabled>Export device calibration</button>
+              <button id="importDeviceCalibrationBtn" type="button" class="secondary" disabled>Restore device calibration</button>
+              <input id="importDeviceCalibrationInput" type="file" accept=".json,application/json" hidden>
+            </div>
+            <p id="deviceCalibrationStatus" class="note" role="status">Connect the sensor. Updated firmware with calibration backup support is required.</p>
+          </section>
+
           <div class="visualizer-row calibration-preview settings-card-wide">
             <section class="orientation-visualizer panel" aria-label="Live bow orientation visualizer">
               <div class="orientation-copy">
@@ -687,9 +725,15 @@
             <p class="note">If aiming right moves the dot left, toggle Reverse horizontal. If aiming up moves it down, toggle Reverse vertical. After a change, capture the center again. These choices are saved for this browser; saved traces keep their recorded directions.</p>
             <div class="mount-wizard-actions">
               <button id="captureAimBtn" type="button" class="accent" disabled>Pin at center — capture</button>
+              <button id="timedCaptureAimBtn" type="button" class="accent" disabled>Pin at center — 5 s draw + 3 s hold</button>
               <button id="clearAimBtn" type="button" disabled>Clear aiming reference</button>
               <button id="aimExitReviewBtn" type="button" hidden>Exit Review — return to live</button>
             </div>
+            <div class="timed-aim-controls">
+              <strong id="timedAimCountdown" aria-live="off"></strong>
+              <button id="cancelTimedAimBtn" type="button" hidden>Cancel timed capture</button>
+            </div>
+            <p class="note" id="timedAimStatus" role="status">Timed capture: 5 seconds to reach full draw, then 3 seconds to hold the pin at the center. Sound cues mark draw, hold and completion. The average sets the center; the target horizon stays level. Cant/Pitch zero is unchanged.</p>
             <p class="note" id="aimStatus">Connect a sensor and check its axes before capturing the aiming center.</p>
             <p class="note">After reconnecting, capture the center again before tracking. Direction preferences are kept; the previous aiming center is not reused.</p>
           </div><div class="panel settings-card alignment-card">
@@ -973,6 +1017,6 @@
     })();
   </script>
 
-  <script type="module" src="app/main.js?v=aim-pipeline-164"></script>
+  <script type="module" src="app/main.js?v=aim-pipeline-170"></script>
 </body>
 </html>

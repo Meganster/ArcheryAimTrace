@@ -16,7 +16,7 @@ try {
     document.querySelectorAll('.tab-view').forEach(e => e.classList.add('hidden-view'));
     document.getElementById('tabTraining').classList.remove('hidden-view');
     const { createStore, EventBus } = await import('/app/core/store.js');
-    const { mountTraining } = await import('/app/ui/training.js?v=aim-pipeline-164');
+    const { mountTraining } = await import('/app/ui/training.js?v=aim-pipeline-170');
     let now = 0, nextId = 0;
     const intervals = new Map(), frames = new Map();
     Object.defineProperty(performance, 'now', { value: () => now });
@@ -59,7 +59,7 @@ try {
   const waitSaved = count => page.waitForFunction(count =>
     document.getElementById('trainingSaveStatus').textContent === `${count} / ${count} holds saved`, count, { polling: 50 });
   const counts = () => page.evaluate(async () => {
-    const db = await import('/app/core/db.js?v=aim-pipeline-164');
+    const db = await import('/app/core/db.js?v=aim-pipeline-170');
     return [ (await db.getAll('shots')).length, (await db.getAll('shot_traces')).length,
       (await db.getAll('sync_queue')).length ];
   });
@@ -99,7 +99,7 @@ try {
   await page.locator('#discardTrainingShotBtn').click();
   await page.waitForFunction(() => !document.getElementById('trainingDisplayDefault').classList.contains('hidden'), null, { polling: 50 });
   const saved = await page.evaluate(async () => {
-    const db = await import('/app/core/db.js?v=aim-pipeline-164');
+    const db = await import('/app/core/db.js?v=aim-pipeline-170');
     return { shots: await db.getAll('shots'), traces: await db.getAll('shot_traces') };
   });
   assert.equal(saved.shots.length, 30);
@@ -178,7 +178,7 @@ try {
   await waitSaved(4);
   await page.locator('#discardTrainingShotBtn').click();
   await page.waitForFunction(() => !document.getElementById('trainingDisplayDefault').classList.contains('hidden'), null, { polling: 50 });
-  const customShots = await page.evaluate(async () => (await (await import('/app/core/db.js?v=aim-pipeline-164')).getAll('shots')).filter(s => s.label.endsWith('4s')));
+  const customShots = await page.evaluate(async () => (await (await import('/app/core/db.js?v=aim-pipeline-170')).getAll('shots')).filter(s => s.label.endsWith('4s')));
   assert.equal(customShots.length, 4);
   assert.ok(customShots.every(s => /Set [12]\/2 · Rep [12]\/2/.test(s.label)));
   assert.equal(await page.locator('#training_holdSeconds').isDisabled(), false);
@@ -186,7 +186,7 @@ try {
   await page.locator('#tabTraining').screenshot({ style: "header { position: static !important; }", path: join(tmpdir(), 'openfloat-training158-options.png') });
   // Storage failure is visible, retry works, and repeated requests are idempotent.
   await page.evaluate(async () => {
-    const db = await (await import('/app/core/db.js?v=aim-pipeline-164')).initDb();
+    const db = await (await import('/app/core/db.js?v=aim-pipeline-170')).initDb();
     window.originalTransaction = db.transaction;
     db.transaction = function (stores, mode, ...args) {
       if (mode === 'readwrite') throw new DOMException('Test quota exhausted', 'QuotaExceededError');
@@ -202,14 +202,14 @@ try {
   await page.waitForFunction(() => !document.getElementById('saveTrainingShotBtn').disabled, null, { polling: 50 });
   assert.equal(await page.locator('#saveTrainingShotBtn').isVisible(), true);
   await page.evaluate(async () => {
-    const db = await (await import('/app/core/db.js?v=aim-pipeline-164')).initDb();
+    const db = await (await import('/app/core/db.js?v=aim-pipeline-170')).initDb();
     db.transaction = originalTransaction;
   });
   await page.locator('#saveTrainingShotBtn').click();
   await waitSaved(1);
   assert.deepEqual(await counts(), [37, 37, 74]);
   const atomic = await page.evaluate(async () => {
-    const db = await import('/app/core/db.js?v=aim-pipeline-164');
+    const db = await import('/app/core/db.js?v=aim-pipeline-170');
     let aborted = false;
     try { await db.saveShotWithTrace({ id: 'atomic-test' }, { shot_id: 'atomic-test', payload: () => {} }); }
     catch (error) { aborted = error.name === 'DataCloneError'; }

@@ -16,6 +16,7 @@
 #include "imu_units.h"
 #include "imu_stream.h"
 #include "trace_timing.h"
+#include "calibration_record.h"
 
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
@@ -279,7 +280,7 @@ static void stop_pdm(void)
 #define OPENFLOAT_CONN_TIMEOUT 400 /* 4 s */
 #define BLE_STALE_NOTIFY_DISCONNECT_MS 1500
 #define MADGWICK_BETA 0.08f
-#define STORED_SHOT_CAPACITY 100
+#define STORED_SHOT_CAPACITY 64
 #define STORED_SHOT_UPLOAD_RETRY_MS 3000
 
 #define RAD_TO_DEG 57.29577951308232f
@@ -374,6 +375,15 @@ static bool stored_orientation_zero_valid;
 static struct of_gyro_bias gyro_bias;
 static int32_t stored_gyro_bias[4]; /* profile, three milli-degrees/second */
 static bool stored_gyro_bias_valid;
+static struct of_cal_record calibration_saved = {.version=1,.profile=OPENFLOAT_MOUNT};
+static bool calibration_record_loaded;
+static uint8_t legacy_zero_fields;
+static K_MUTEX_DEFINE(calibration_mutex);
+static atomic_t calibration_busy, calibration_request, calibration_notify;
+static struct of_cal_record calibration_input, calibration_reply, calibration_last_restore;
+static uint16_t calibration_token, calibration_reply_token, calibration_last_token;
+static uint8_t calibration_reply_status, calibration_last_status;
+static struct k_work_sync calibration_zero_sync, calibration_bias_sync;
 static struct k_work gyro_bias_persist_work;
 static atomic_t gyro_cal_requests; /* bit 0 calibrate, bit 1 status */
 static atomic_t gyro_cal_status; /* header states, 4 save failed, 5 saving */
@@ -441,13 +451,13 @@ static K_WORK_DELAYABLE_DEFINE(stale_ble_disconnect_work,
 
 static struct bt_uuid_128 openfloat_service_uuid = BT_UUID_INIT_128(
 	BT_UUID_128_ENCODE(0x8f3f3b10, 0x0f5a, 0x4f4c, 0x9a2d,
-			   0x000000000001));
+			   0x000000000001ULL));
 static struct bt_uuid_128 openfloat_live_uuid = BT_UUID_INIT_128(
 	BT_UUID_128_ENCODE(0x8f3f3b10, 0x0f5a, 0x4f4c, 0x9a2d,
-			   0x000000000002));
+			   0x000000000002ULL));
 static struct bt_uuid_128 openfloat_control_uuid = BT_UUID_INIT_128(
 	BT_UUID_128_ENCODE(0x8f3f3b10, 0x0f5a, 0x4f4c, 0x9a2d,
-			   0x000000000003));
+			   0x000000000003ULL));
 
 
 
@@ -494,18 +504,24 @@ static struct stored_shot_log stored_shot_log;
  */
 static K_MUTEX_DEFINE(shot_log_mutex);
 
-#define OFFLINE_TRACE_SLOT_COUNT 80
-#define OFFLINE_TRACE_RATE_HZ 52
+#define OFFLINE_TRACE_SLOT_COUNT 64
+#define LEGACY_TRACE_SLOT_COUNT 80
 #define OFFLINE_TRACE_PRE_MS 3500
 #define OFFLINE_TRACE_FOLLOW_MS 1500
 #define TRACE_CAPACITY \
-	(((OFFLINE_TRACE_PRE_MS + OFFLINE_TRACE_FOLLOW_MS) * OFFLINE_TRACE_RATE_HZ) / 1000)
-#define TRACE_SCHEMA_VERSION 3
+	(((OFFLINE_TRACE_PRE_MS + OFFLINE_TRACE_FOLLOW_MS) * IMU_ODR_HZ) / (1000 * SAMPLES_PER_OUTPUT * OF_OFFLINE_TRACE_STRIDE))
+#define TRACE_SCHEMA_VERSION 4
 #define TRACE_MAGIC 0x4f465432u /* "OFT2" */
 
 /* __packed so sizeof() is exactly 7 bytes; without it the trailing uint8_t
  * pads the struct to 8 and the raw memcpy upload ships a stride the decoder
  * does not expect, scrambling every trace. */
+/* Only committed trace IDs are counted. Metadata survives BLE acknowledgement. */
+static atomic_t memory_trace_ids[OFFLINE_TRACE_SLOT_COUNT];
+static atomic_t memory_clear_busy, memory_clear_requested, memory_notify_pending;
+static atomic_t memory_clear_token, memory_clear_result;
+static struct k_work_sync memory_trace_sync, memory_log_sync, memory_reconcile_sync, memory_upload_sync;
+
 struct trace_point {
 	int16_t roll_cdeg;
 	int16_t pitch_cdeg;
@@ -520,7 +536,7 @@ struct stored_trace {
 	struct trace_point points[TRACE_CAPACITY];
 	uint8_t timing[OF_TRACE_HEADER_SIZE];
 };
-BUILD_ASSERT(sizeof(struct stored_trace) == 1884, "80 timed traces must fit RRAM");
+BUILD_ASSERT(sizeof(struct stored_trace) == 2304, "64 timed traces must fit RRAM");
 
 static struct trace_point ram_trace_buffer[TRACE_CAPACITY];
 static uint64_t ram_trace_ticks[TRACE_CAPACITY];
@@ -695,7 +711,7 @@ static int trace_load_direct(const char *key, size_t len,
 	ssize_t rc;
 
 	ARG_UNUSED(key);
-	if (len != sizeof(trace_upload_buffer) && len != sizeof(trace_upload_buffer) - OF_TRACE_HEADER_SIZE) {
+	if (len != sizeof(trace_upload_buffer)) {
 		return 0;
 	}
 	memset(&trace_upload_buffer, 0, sizeof(trace_upload_buffer));
@@ -704,9 +720,7 @@ static int trace_load_direct(const char *key, size_t len,
 		return rc < 0 ? (int)rc : -EINVAL;
 	}
 	if (trace_upload_buffer.magic != TRACE_MAGIC ||
-	    (trace_upload_buffer.version != 2 && trace_upload_buffer.version != TRACE_SCHEMA_VERSION) ||
-	    (trace_upload_buffer.version == 2 && len != sizeof(trace_upload_buffer) - OF_TRACE_HEADER_SIZE) ||
-	    (trace_upload_buffer.version == 3 && len != sizeof(trace_upload_buffer)) ||
+	    trace_upload_buffer.version != TRACE_SCHEMA_VERSION ||
 	    trace_upload_buffer.shot_id != context->shot_id ||
 	    trace_upload_buffer.count == 0 ||
 	    trace_upload_buffer.count > TRACE_CAPACITY) {
@@ -1473,84 +1487,8 @@ static int openfloat_settings_set(const char *name, size_t len,
 		struct stored_shot_log value;
 		ssize_t rc;
 
-		if (len != sizeof(value)) {
-			/* Backward compatible migration for older smaller stored_shot_log formats. */
-			if (len == 2 + 22 * STORED_SHOT_CAPACITY) {
-				static struct {
-					uint16_t count;
-					struct {
-						uint16_t shot_count;
-						uint16_t shot_id;
-						int16_t ax_mg;
-						int16_t ay_mg;
-						int16_t az_mg;
-						uint16_t threshold_cg;
-						int16_t roll_cdeg;
-						int16_t pitch_cdeg;
-						int16_t yaw_cdeg;
-						uint16_t clicker_dt_ms;
-						uint16_t impact_dt_ms;
-					} shots[STORED_SHOT_CAPACITY];
-				} old_log;
-				if (len == sizeof(old_log)) {
-					rc = read_cb(cb_arg, &old_log, sizeof(old_log));
-					if (rc >= 0 && old_log.count <= STORED_SHOT_CAPACITY) {
-						stored_shot_log.count = old_log.count;
-						for (int i = 0; i < old_log.count; i++) {
-							stored_shot_log.shots[i].shot_count = old_log.shots[i].shot_count;
-							stored_shot_log.shots[i].shot_id = old_log.shots[i].shot_id;
-							stored_shot_log.shots[i].ax_mg = old_log.shots[i].ax_mg;
-							stored_shot_log.shots[i].ay_mg = old_log.shots[i].ay_mg;
-							stored_shot_log.shots[i].az_mg = old_log.shots[i].az_mg;
-							stored_shot_log.shots[i].threshold_cg = old_log.shots[i].threshold_cg;
-							stored_shot_log.shots[i].roll_cdeg = old_log.shots[i].roll_cdeg;
-							stored_shot_log.shots[i].pitch_cdeg = old_log.shots[i].pitch_cdeg;
-							stored_shot_log.shots[i].yaw_cdeg = old_log.shots[i].yaw_cdeg;
-							stored_shot_log.shots[i].clicker_dt_ms = old_log.shots[i].clicker_dt_ms;
-							stored_shot_log.shots[i].impact_dt_ms = old_log.shots[i].impact_dt_ms;
-						}
-						return 0;
-					}
-				}
-			}
-			if (len == 2 + 18 * STORED_SHOT_CAPACITY) {
-				static struct {
-					uint16_t count;
-					struct {
-						uint16_t shot_count;
-						uint16_t shot_id;
-						int16_t ax_mg;
-						int16_t ay_mg;
-						int16_t az_mg;
-						uint16_t threshold_cg;
-						int16_t roll_cdeg;
-						int16_t pitch_cdeg;
-						int16_t yaw_cdeg;
-					} shots[STORED_SHOT_CAPACITY];
-				} old_log;
-				if (len == sizeof(old_log)) {
-					rc = read_cb(cb_arg, &old_log, sizeof(old_log));
-					if (rc >= 0 && old_log.count <= STORED_SHOT_CAPACITY) {
-						stored_shot_log.count = old_log.count;
-						for (int i = 0; i < old_log.count; i++) {
-							stored_shot_log.shots[i].shot_count = old_log.shots[i].shot_count;
-							stored_shot_log.shots[i].shot_id = old_log.shots[i].shot_id;
-							stored_shot_log.shots[i].ax_mg = old_log.shots[i].ax_mg;
-							stored_shot_log.shots[i].ay_mg = old_log.shots[i].ay_mg;
-							stored_shot_log.shots[i].az_mg = old_log.shots[i].az_mg;
-							stored_shot_log.shots[i].threshold_cg = old_log.shots[i].threshold_cg;
-							stored_shot_log.shots[i].roll_cdeg = old_log.shots[i].roll_cdeg;
-							stored_shot_log.shots[i].pitch_cdeg = old_log.shots[i].pitch_cdeg;
-							stored_shot_log.shots[i].yaw_cdeg = old_log.shots[i].yaw_cdeg;
-							stored_shot_log.shots[i].clicker_dt_ms = 0;
-							stored_shot_log.shots[i].impact_dt_ms = 0;
-						}
-						return 0;
-					}
-				}
-			}
-			return -EINVAL;
-		}
+		/* Older event-log layouts are discarded by the schema migration. */
+		if (len != sizeof(value)) return 0;
 		rc = read_cb(cb_arg, &value, sizeof(value));
 		if (rc < 0) {
 			return rc;
@@ -1613,6 +1551,13 @@ static int openfloat_settings_set(const char *name, size_t len,
 		return rc == sizeof(trace_boot_counter) ? 0 : -EINVAL;
 	}
 
+	if (settings_name_steq(name, "cal_v1", NULL)) {
+		struct of_cal_record value;
+		if (len != sizeof(value) || read_cb(cb_arg, &value, sizeof(value)) != sizeof(value) || !of_cal_valid(&value)) return -EINVAL;
+		calibration_saved = value;
+		calibration_record_loaded = true;
+		return 0;
+	}
 	/* Old gyro_bias used the incorrect 61.035 mdps/LSB scale. */
 	if (settings_name_steq(name, "gyro_bias_v2", NULL)) {
 		if (len != sizeof(stored_gyro_bias)) return -EINVAL;
@@ -1647,6 +1592,7 @@ static int openfloat_settings_set(const char *name, size_t len,
 			return rc;
 		}
 		cant_offset_deg = (float)value / 1000.0f;
+		legacy_zero_fields |= 1;
 		return 0;
 	}
 
@@ -1662,6 +1608,7 @@ static int openfloat_settings_set(const char *name, size_t len,
 			return rc;
 		}
 		pitch_offset_deg = (float)value / 1000.0f;
+		legacy_zero_fields |= 2;
 		return 0;
 	}
 
@@ -1758,9 +1705,19 @@ static int openfloat_settings_set(const char *name, size_t len,
 		return 0;
 	}
 
-	/* Offline traces are loaded on demand for BLE upload. Loading all 80 at
-	 * boot would consume most of the 256 KiB RAM budget. */
-	if (name[0] == 't') {
+	/* Load only the 12-byte record header, not all trace payloads, at boot. */
+	if (name[0] == 't' && name[1] >= '0' && name[1] <= '9' &&
+	    name[2] >= '0' && name[2] <= '9' && name[3] == '\0') {
+		unsigned slot = (name[1] - '0') * 10 + name[2] - '0';
+		struct { uint32_t magic; uint16_t version, count; uint32_t shot_id; } header;
+		if (slot < OFFLINE_TRACE_SLOT_COUNT &&
+		    len == sizeof(struct stored_trace) &&
+		    read_cb(cb_arg, &header, sizeof(header)) == sizeof(header) &&
+		    header.magic == TRACE_MAGIC && header.count > 0 && header.count <= TRACE_CAPACITY &&
+		    header.version == TRACE_SCHEMA_VERSION &&
+		    header.shot_id % OFFLINE_TRACE_SLOT_COUNT == slot) {
+			atomic_set(&memory_trace_ids[slot], header.shot_id);
+		}
 		return 0;
 	}
 
@@ -1926,28 +1883,77 @@ static void trace_persist_work_handler(struct k_work *work)
 			       trace->shot_id,
 			       trace->shot_id % OFFLINE_TRACE_SLOT_COUNT, rc);
 		}
+		if (!rc) {
+			atomic_set(&memory_trace_ids[trace->shot_id % OFFLINE_TRACE_SLOT_COUNT], trace->shot_id);
+			atomic_set(&memory_notify_pending, 1);
+		}
 		atomic_and(&trace_persist_pending_mask, ~BIT(i));
 	}
 }
 
 
-static void reset_legacy_trace_storage(void)
+/* Main-thread only. Busy is set before the RX callback returns, which also
+ * rejects other control commands until cleanup finishes. No capture producer
+ * runs here; join workqueue readers/writers before deleting persistent data. */
+static bool service_memory_clear(void)
 {
-	if (trace_schema_version == TRACE_SCHEMA_VERSION) {
-		return;
+	if (!atomic_cas(&memory_clear_requested, 1, 0)) return false;
+	k_work_cancel_sync(&trace_persist_work, &memory_trace_sync);
+	k_work_cancel_sync(&shot_log_persist_work, &memory_log_sync);
+	k_work_cancel_delayable_sync(&shot_log_reconcile_work, &memory_reconcile_sync);
+	k_work_cancel_delayable_sync(&trace_upload_work, &memory_upload_sync);
+	trace_freeze_pending = false;
+	atomic_set(&trace_persist_pending_mask, 0);
+	ram_trace_count = ram_trace_write_idx = 0;
+	trace_decimate_counter = 0;
+	trace_upload_in_progress = false;
+	trace_status_pending = false;
+	stored_shot_upload_in_progress = stored_shot_upload_requested = false;
+	stored_shot_upload_sent_ms = stored_shot_upload_attempts = 0;
+	trigger_shot_requested = false;
+	int failure = 0;
+	for (unsigned i = 0; i < LEGACY_TRACE_SLOT_COUNT; i++) {
+		char key[32];
+		/* Also remove the 16 extra slots from pre-64-record firmware. */
+		snprintf(key, sizeof(key), "openfloat/t%02u", i);
+		int rc = settings_delete(key);
+		if (rc && rc != -ENOENT) failure = rc;
+		else if (i < OFFLINE_TRACE_SLOT_COUNT) atomic_set(&memory_trace_ids[i], 0);
 	}
-
-	/* Preserve all existing slots. Schema 2 remains readable in place. */
-
-	trace_schema_version = TRACE_SCHEMA_VERSION;
-	int rc = settings_save_one("openfloat/tracever", &trace_schema_version,
-				   sizeof(trace_schema_version));
-	if (rc) {
-		printk("# trace schema save failed: %d\n", rc);
+	/* Commit the empty log before clearing its RAM copy. A failed write keeps
+	 * pending events available; the reply reports partial failure, never success. */
+	static const struct stored_shot_log empty_log;
+	int rc = settings_save_one("openfloat/shotlog", &empty_log, sizeof(empty_log));
+	if (rc) failure = rc;
+	else {
+		k_mutex_lock(&shot_log_mutex, K_FOREVER);
+		stored_shot_log.count = 0;
+		k_mutex_unlock(&shot_log_mutex);
+		stored_shot_evicted_count = 0;
 	}
+	/* Leave lifetime counter, shot_id, zero calibration and gyro bias intact. */
+	atomic_set(&memory_clear_result, failure ? 3 : 2);
+	atomic_set(&memory_clear_busy, 0);
+	atomic_set(&memory_notify_pending, 1);
+	ble_send_storage_status = true;
+	return true;
 }
 
-
+static int reset_legacy_trace_storage(void)
+{
+	if (trace_schema_version == TRACE_SCHEMA_VERSION) return 0;
+	/* Explicit schema migration: old on-device recordings are not retained.
+	 * Complete deletion before committing the marker, so a failed/power-cut
+	 * migration retries on next boot. Calibration and lifetime count survive. */
+	atomic_set(&memory_clear_busy, 1);
+	atomic_set(&memory_clear_requested, 1);
+	service_memory_clear();
+	if (atomic_get(&memory_clear_result) != 2) return -EIO;
+	uint32_t version = TRACE_SCHEMA_VERSION;
+	int rc = settings_save_one("openfloat/tracever", &version, sizeof(version));
+	if (!rc) trace_schema_version = version;
+	return rc;
+}
 
 static void print_float_signed(const char *label, float val, int decimals)
 {
@@ -1963,26 +1969,122 @@ static void print_float_signed(const char *label, float val, int decimals)
 	printk("%s %s%d.%0*d\n", label, sign, whole, decimals, frac);
 }
 
+/* The workqueue serializes ordinary zero/bias saves; the mutex also guards
+ * a restore from the main thread and consistent export snapshots. */
+static int commit_calibration(const struct of_cal_record *value)
+{
+	int rc = settings_save_one("openfloat/cal_v1", value, sizeof(*value));
+	if (!rc) calibration_saved = *value;
+	return rc;
+}
+
 static void gyro_bias_persist_work_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
-	int rc = settings_save_one("openfloat/gyro_bias_v2", stored_gyro_bias, sizeof(stored_gyro_bias));
+	k_mutex_lock(&calibration_mutex, K_FOREVER);
+	struct of_cal_record value = calibration_saved;
+	value.flags |= 2;
+	for (int i=0;i<3;i++) value.value[2+i] = stored_gyro_bias[1+i];
+	int rc = of_cal_valid(&value) ? commit_calibration(&value) : -EINVAL;
+	k_mutex_unlock(&calibration_mutex);
 	atomic_set(&gyro_cal_status, rc ? 4 : 2);
 	atomic_set(&gyro_cal_notify_pending, 1);
-	printk("# gyro bias calibration %s\n", rc ? "applied; save failed" : "saved");
 }
 
 static void offsets_persist_work_handler(struct k_work *work)
 {
-	int32_t record[3] = {
-		OPENFLOAT_MOUNT,
-		(int32_t)scale_float(cant_offset_deg, 1000.0f),
-		(int32_t)scale_float(pitch_offset_deg, 1000.0f),
-	};
-	int rc = settings_save_one("openfloat/orientation_zero", record, sizeof(record));
-	if (rc) {
-		printk("# orientation_zero save failed: %d\n", rc);
+	ARG_UNUSED(work);
+	k_mutex_lock(&calibration_mutex, K_FOREVER);
+	struct of_cal_record value = calibration_saved;
+	value.flags |= 1;
+	value.value[0] = (int32_t)scale_float(cant_offset_deg, 1000.0f);
+	value.value[1] = (int32_t)scale_float(pitch_offset_deg, 1000.0f);
+	int rc = of_cal_valid(&value) ? commit_calibration(&value) : -EINVAL;
+	k_mutex_unlock(&calibration_mutex);
+	if (rc) printk("# orientation_zero save failed: %d\n", rc);
+}
+
+static void init_calibration_record(void)
+{
+	if (!calibration_record_loaded) {
+		/* First upgraded boot: retain the existing device calibration. */
+		if (!stored_orientation_zero_valid && OPENFLOAT_MOUNT == OF_MOUNT_LEGACY_X90 && legacy_zero_fields == 3) {
+			struct of_cal_record candidate = calibration_saved;
+			candidate.flags |= 1;
+			candidate.value[0] = (int32_t)scale_float(cant_offset_deg, 1000.0f);
+			candidate.value[1] = (int32_t)scale_float(pitch_offset_deg, 1000.0f);
+			if (of_cal_valid(&candidate)) calibration_saved = candidate;
+		}
+		if (stored_orientation_zero_valid && stored_orientation_zero[0] == OPENFLOAT_MOUNT) {
+			struct of_cal_record candidate = calibration_saved;
+			candidate.flags |= 1;
+			candidate.value[0] = stored_orientation_zero[1];
+			candidate.value[1] = stored_orientation_zero[2];
+			if (of_cal_valid(&candidate)) calibration_saved = candidate;
+		}
+		if (stored_gyro_bias_valid && stored_gyro_bias[0] == OPENFLOAT_MOUNT) {
+			struct of_cal_record candidate = calibration_saved;
+			candidate.flags |= 2;
+			for (int i=0;i<3;i++) candidate.value[2+i] = stored_gyro_bias[1+i];
+			if (of_cal_valid(&candidate)) calibration_saved = candidate;
+		}
 	}
+	if (calibration_saved.profile != OPENFLOAT_MOUNT || !of_cal_valid(&calibration_saved))
+		calibration_saved = (struct of_cal_record){.version=1,.profile=OPENFLOAT_MOUNT};
+	/* Canonical invalid flags also override stale legacy offset keys. */
+	cant_offset_deg = calibration_saved.value[0] / 1000.0f;
+	pitch_offset_deg = calibration_saved.value[1] / 1000.0f;
+	stored_orientation_zero_valid = !!(calibration_saved.flags & 1);
+	stored_gyro_bias_valid = !!(calibration_saved.flags & 2);
+	stored_orientation_zero[0] = stored_gyro_bias[0] = OPENFLOAT_MOUNT;
+	for (int i=0;i<2;i++) stored_orientation_zero[1+i] = calibration_saved.value[i];
+	for (int i=0;i<3;i++) stored_gyro_bias[1+i] = calibration_saved.value[2+i];
+}
+
+static bool service_calibration_backup(void)
+{
+	int request = atomic_set(&calibration_request, 0);
+	if (!request) return false;
+	bool restored = false;
+	uint8_t status = 0;
+	if (gyro_bias.status == 1 || zero_requested || (atomic_get(&gyro_cal_requests) & 1) ||
+	    trace_freeze_pending || atomic_get(&memory_clear_busy)) status = 5;
+	else {
+		k_work_flush(&offsets_persist_work, &calibration_zero_sync);
+		k_work_flush(&gyro_bias_persist_work, &calibration_bias_sync);
+		k_mutex_lock(&calibration_mutex, K_FOREVER);
+		if (request == 2) {
+			if (calibration_token == calibration_last_token) {
+				status = memcmp(&calibration_input, &calibration_last_restore, sizeof(calibration_input)) ? 4 : calibration_last_status;
+			} else {
+				status = calibration_input.profile != OPENFLOAT_MOUNT ? 3 :
+					!of_cal_valid(&calibration_input) ? 4 : commit_calibration(&calibration_input) ? 2 : 1;
+				calibration_last_token = calibration_token;
+				calibration_last_restore = calibration_input;
+				calibration_last_status = status;
+				if (status == 1) {
+					/* Apply only after the single persistent write committed. */
+					trace_stream_gap();
+					cant_offset_deg = calibration_saved.value[0] / 1000.0f;
+					pitch_offset_deg = calibration_saved.value[1] / 1000.0f;
+					int32_t bias[4] = { OPENFLOAT_MOUNT, calibration_saved.value[2], calibration_saved.value[3], calibration_saved.value[4] };
+					memset(&gyro_bias, 0, sizeof(gyro_bias));
+					if (calibration_saved.flags & 2) of_gyro_bias_restore(&gyro_bias, bias, OPENFLOAT_MOUNT);
+					atomic_set(&gyro_cal_status, gyro_bias.valid ? 2 : 0);
+					atomic_set(&gyro_cal_notify_pending, 1);
+					restored = true;
+				}
+			}
+		}
+		k_mutex_unlock(&calibration_mutex);
+	}
+	k_mutex_lock(&calibration_mutex, K_FOREVER);
+	calibration_reply = calibration_saved;
+	k_mutex_unlock(&calibration_mutex);
+	calibration_reply_token = calibration_token;
+	calibration_reply_status = status;
+	atomic_set(&calibration_notify, 1);
+	return restored;
 }
 
 #define BT_UUID_BAS_VAL 0x180f
@@ -2331,6 +2433,16 @@ static ssize_t write_openfloat_control(struct bt_conn *conn,
 		return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
 	}
 
+	if (len == 28 && ((const uint8_t *)buf)[0] == 'C' && ((const uint8_t *)buf)[1] == 'A') {
+		struct of_cal_record value;
+		uint16_t token;
+		if (!of_cal_decode(buf, len, &value, &token)) return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+		if (!atomic_cas(&calibration_busy, 0, 1)) return len;
+		calibration_input = value;
+		calibration_token = token;
+		atomic_set(&calibration_request, 2);
+		return len;
+	}
 	if (len >= sizeof(command)) {
 		return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
 	}
@@ -2338,6 +2450,38 @@ static ssize_t write_openfloat_control(struct bt_conn *conn,
 	memcpy(command, buf, len);
 	command[len] = '\0';
 
+	if (!strncmp(command, "calget:", 7)) {
+		char *end;
+		errno = 0;
+		unsigned long token = strtoul(command+7, &end, 10);
+		if (errno || end == command+7 || *end || !token || token > UINT16_MAX) return len;
+		if (!atomic_cas(&calibration_busy, 0, 1)) return len;
+		calibration_token = token;
+		atomic_set(&calibration_request, 1);
+		return len;
+	}
+	if (atomic_get(&calibration_busy) && strcmp(command, "start") && strcmp(command, "stop")) return len;
+	if (!strcmp(command, "memstat")) {
+		atomic_set(&memory_notify_pending, 1);
+		return len;
+	}
+	if (atomic_get(&memory_clear_busy)) return len;
+	if (!strncmp(command, "memclear:", 9)) {
+		char *end;
+		errno = 0;
+		unsigned long token = strtoul(command + 9, &end, 10);
+		if (errno || end == command + 9 || *end || !token || token > UINT16_MAX) return len;
+		if ((uint16_t)atomic_get(&memory_clear_token) == token) {
+			/* A retried BLE write must never clear newly recorded shots. */
+			atomic_set(&memory_notify_pending, 1);
+			return len;
+		}
+		atomic_set(&memory_clear_busy, 1);
+		atomic_set(&memory_clear_token, token);
+		atomic_set(&memory_clear_result, 1);
+		atomic_set(&memory_clear_requested, 1);
+		return len;
+	}
 	if (!strcmp(command, "gyrobias")) {
 		atomic_set_bit(&gyro_cal_requests, 0);
 	} else if (!strcmp(command, "gyrobias?")) {
@@ -2354,6 +2498,7 @@ static ssize_t write_openfloat_control(struct bt_conn *conn,
 		ble_notify_enabled = true;
 		ble_send_count_sync = true;
 		ble_send_storage_status = true;
+		atomic_set(&memory_notify_pending, 1);
 		stored_shot_upload_in_progress = false;
 		stored_shot_upload_sent_ms = 0;
 		stored_shot_upload_attempts = 0;
@@ -2555,6 +2700,7 @@ static void openfloat_live_ccc_changed(const struct bt_gatt_attr *attr,
 		(void)k_work_cancel_delayable(&stale_ble_disconnect_work);
 		ble_send_count_sync = true;
 		ble_send_storage_status = true;
+		atomic_set(&memory_notify_pending, 1);
 		stored_shot_upload_in_progress = false;
 		stored_shot_upload_sent_ms = 0;
 		stored_shot_upload_attempts = 0;
@@ -2595,7 +2741,7 @@ static void trace_upload_work_handler(struct k_work *work)
 	}
 
 	struct stored_trace *trace = &trace_upload_buffer;
-	uint16_t header_bytes = trace->version == 3 ? OF_TRACE_HEADER_SIZE : 0;
+	uint16_t header_bytes = OF_TRACE_HEADER_SIZE;
 	uint16_t total_bytes = header_bytes + trace->count * sizeof(struct trace_point);
 	int total_chunks = (total_bytes + (TRACE_CHUNK_PAYLOAD_SIZE - 1)) / TRACE_CHUNK_PAYLOAD_SIZE;
 
@@ -2647,7 +2793,7 @@ static const struct bt_data ad[] = {
 	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
 	BT_DATA_BYTES(BT_DATA_UUID128_ALL,
 		      BT_UUID_128_ENCODE(0x8f3f3b10, 0x0f5a, 0x4f4c, 0x9a2d,
-					 0x000000000001)),
+					 0x000000000001ULL)),
 };
 
 static const struct bt_data sd[] = {
@@ -2925,6 +3071,48 @@ static void notify_storage_status(void)
 			     sizeof(frame));
 }
 
+static void notify_calibration_backup(void)
+{
+	if (!atomic_get(&calibration_notify)) return;
+	if (!current_conn) {
+		/* An interrupted reply must not lock calibration while offline. */
+		atomic_set(&calibration_notify, 0);
+		atomic_set(&calibration_busy, 0);
+		return;
+	}
+	if (!ble_notify_enabled) return;
+	uint8_t frame[29];
+	of_cal_report(frame, &calibration_reply, calibration_reply_token, calibration_reply_status);
+	if (!bt_gatt_notify(NULL, &openfloat_svc.attrs[2], frame, sizeof(frame))) {
+		atomic_set(&calibration_notify, 0);
+		atomic_set(&calibration_busy, 0);
+	}
+}
+
+static void notify_memory_status(void)
+{
+	if (!ble_notify_enabled || !atomic_cas(&memory_notify_pending, 1, 0)) return;
+	uint16_t count = 0;
+	uint32_t latest = 0;
+	for (unsigned i = 0; i < OFFLINE_TRACE_SLOT_COUNT; i++) {
+		uint32_t id = (uint32_t)atomic_get(&memory_trace_ids[i]);
+		if (id) { count++; if (id > latest) latest = id; }
+	}
+	uint8_t frame[OPENFLOAT_BLE_FRAME_SIZE] = { 'O', 'F', 1, 9 };
+	frame[4] = 1; /* memory report schema */
+	frame[5] = (uint8_t)atomic_get(&memory_clear_result); /* 0 ready, 1 busy, 2 cleared, 3 failed */
+	put_u16_le(frame, 6, count);
+	put_u16_le(frame, 8, OFFLINE_TRACE_SLOT_COUNT);
+	put_u16_le(frame, 10, stored_shot_count_snapshot());
+	put_u16_le(frame, 12, (uint16_t)latest);
+	put_u16_le(frame, 14, (uint16_t)(latest >> 16));
+	put_u16_le(frame, 16, (uint16_t)atomic_get(&memory_clear_token));
+	frame[18] = buffer_nvs_enabled ? 1 : 0;
+	frame[19] = buffer_rate_hz > 0 ? 1 : 0;
+	if (bt_gatt_notify(NULL, &openfloat_svc.attrs[2], frame, sizeof(frame)))
+		atomic_set(&memory_notify_pending, 1);
+}
+
 static void notify_trace_status(void)
 {
 	uint8_t frame[OPENFLOAT_BLE_FRAME_SIZE];
@@ -3120,13 +3308,17 @@ int main(void)
 		       err);
 	} else {
 		int loaded = settings_load();
-		reset_legacy_trace_storage();
+		if (loaded || reset_legacy_trace_storage()) {
+			printk("# storage migration failed; restart after checking storage\n");
+			return 0;
+		}
 		if (loaded == 0 && trace_boot_counter != UINT32_MAX) {
 			uint32_t next_boot = trace_boot_counter + 1;
 			if (settings_save_one("openfloat/bootseq", &next_boot, sizeof(next_boot)) == 0)
 				trace_boot_id = next_boot;
 		}
 	}
+	init_calibration_record();
 	if (stored_gyro_bias_valid && stored_gyro_bias[0] == OPENFLOAT_MOUNT) {
 		of_gyro_bias_restore(&gyro_bias, stored_gyro_bias, OPENFLOAT_MOUNT);
 	}
@@ -3191,6 +3383,21 @@ int main(void)
 		static struct vec3 gyro_sum;
 		static uint32_t group_count; /* samples accumulated in this group */
 		uint32_t fifo_samples;
+		if (service_memory_clear()) {
+			/* Discard pre-clear queued IMU/BLE samples before capture resumes. */
+			(void)configure_imu_fifo();
+			group_count = ble_payload_frames = 0;
+			accel_sum = (struct vec3){ 0 };
+			gyro_sum = (struct vec3){ 0 };
+			last_activity_time_ms = k_uptime_get();
+		}
+		if (service_calibration_backup()) {
+			(void)configure_imu_fifo();
+			group_count = ble_payload_frames = 0;
+			accel_sum = (struct vec3){0}; gyro_sum = (struct vec3){0};
+		}
+		notify_calibration_backup();
+		notify_memory_status();
 		service_gyro_calibration_requests();
 
 		/*
@@ -3298,8 +3505,7 @@ int main(void)
 
 			trace_output_tick++;
 			if (buffer_rate_hz > 0) {
-				/* Offline sessions use a fixed 52 Hz representation so all
-				 * eighty 3.5 s + 1.5 s traces fit in the RRAM budget. */
+				/* Keep 64 five-second traces at 1666 / 2 / 13 Hz. */
 				uint32_t stride = OF_OFFLINE_TRACE_STRIDE;
 				trace_decimate_counter++;
 				if (trace_decimate_counter >= stride) {
@@ -3414,7 +3620,7 @@ int main(void)
 				notify_next_stored_shot();
 			}
 
-			if (user_btn_pressed() || zero_requested) {
+			if (!atomic_get(&calibration_busy) && (user_btn_pressed() || zero_requested)) {
 				zero_requested = false;
 				cant_offset_deg = roll_deg;
 				pitch_offset_deg = pitch_deg;
